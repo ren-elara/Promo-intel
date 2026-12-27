@@ -7,6 +7,8 @@ const SECTIONS = [
 const WARN = { needs_card: "Perlu kartu", identity_verify: "Verifikasi identitas",
   auto_renew: "Perpanjangan otomatis", region_lock: "Wilayah tertentu",
   new_user_only: "Pengguna baru" };
+const VER = { terverifikasi: "TERVERIFIKASI", sebagian: "SEBAGIAN",
+  belum: "BELUM TERVERIFIKASI" };
 let sections = {}, current = "today";
 
 const $ = (s) => document.querySelector(s);
@@ -35,17 +37,22 @@ function card(o) {
   return `<article class="card">
     <div class="row"><span class="rank rank-${o.rank}">${o.rank}</span>
       <span class="cat">${esc(o.category_label)}</span>
-      ${o.verified ? "" : '<span class="unverified">BELUM TERVERIFIKASI</span>'}
+      <span class="ver ver-${esc(o.verification_status || "belum")}">${
+        VER[o.verification_status] || VER.belum}</span>
       ${o.deadline ? `<span class="countdown" data-dl="${esc(o.deadline)}">${countdown(o.deadline)}</span>` : ""}
     </div>
     <h2>${esc(o.title)}</h2>
     ${price(o)}
     ${o.description ? `<p class="desc">${esc(o.description)}</p>` : ""}
     ${o.requirements ? `<p class="req">Syarat: ${esc(o.requirements)}</p>` : ""}
+    ${(o.claim_steps || []).length ? `<ol class="steps">${o.claim_steps
+      .map((st) => `<li>${esc(st)}</li>`).join("")}</ol>` : ""}
+    ${(o.verification_evidence || []).length ? `<p class="req">Bukti cek: ${
+      esc(o.verification_evidence.join("; "))}</p>` : ""}
     ${warns ? `<div class="warns">${warns}</div>` : ""}
     <p class="req">Sumber: ${esc(o.source)} · update ${esc((o.last_seen || "").slice(0, 10))}</p>
     <div class="actions">
-      <a class="claim" href="${esc(o.url)}" target="_blank" rel="noopener noreferrer">Klaim resmi</a>
+      <a class="claim" href="${esc(o.claim_url || o.url)}" target="_blank" rel="noopener noreferrer">Klaim resmi</a>
       <button type="button" data-act="collected" data-id="${o.id}"
         aria-pressed="${!!o.collected}">${o.collected ? "Terkoleksi" : "Koleksi"}</button>
       <button type="button" data-act="claimed" data-id="${o.id}"
@@ -71,9 +78,12 @@ async function load() {
   sections = await (await fetch("/api/sections")).json();
   const stats = await (await fetch("/api/stats")).json();
   const active = Object.values(stats.active_by_category).reduce((a, b) => a + b, 0);
+  const ver = stats.active_by_verification || {};
   $("#meta").textContent =
     `${active} aktif · S:${stats.active_by_rank.S || 0} A:${stats.active_by_rank.A || 0} ` +
-    `B:${stats.active_by_rank.B || 0} C:${stats.active_by_rank.C || 0}`;
+    `B:${stats.active_by_rank.B || 0} C:${stats.active_by_rank.C || 0} · ` +
+    `tutor terverifikasi:${ver.terverifikasi || 0} sebagian:${ver.sebagian || 0} ` +
+    `belum:${ver.belum || 0}`;
   $("#tabs").innerHTML = SECTIONS.map(([key, label]) =>
     `<button type="button" data-section="${key}">${label} (${(sections[key] || []).length})</button>`
   ).join("");

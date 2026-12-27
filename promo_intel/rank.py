@@ -7,6 +7,10 @@ B = >= $10 saved or a solid limited freebie.
 C = everything else / value unknown.
 Warnings (card, identity, auto-renew) demote one notch, never below C:
 a great deal that can bill you later is not an S until you read the fine print.
+
+Verification caps rank: an offer whose claim tutorial is not verified
+against the official page cannot ride value alone to the top shelf —
+"sebagian" caps at B, "belum" caps at C. Only "terverifikasi" is uncapped.
 """
 from __future__ import annotations
 
@@ -44,6 +48,12 @@ def rank_offer(offer: Offer) -> tuple[str, str]:
     if risky and rank != "C":
         rank = _demote(rank)
         reasons.append("turun peringkat: " + ", ".join(risky))
+
+    cap = {"terverifikasi": None, "sebagian": "B", "belum": "C"}.get(
+        getattr(offer, "verification_status", "belum"), "C")
+    if cap and RANKS.index(rank) < RANKS.index(cap):
+        rank = cap
+        reasons.append(f"cap {cap}: tutor klaim {offer.verification_status}")
 
     return rank, "; ".join(reasons)
 

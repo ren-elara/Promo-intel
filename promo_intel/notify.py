@@ -16,6 +16,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .report import WARN_LABEL, daily_report
+from .verify import STATUS_LABEL
 from .store import Store
 
 WIB = ZoneInfo("Asia/Jakarta")
@@ -60,9 +61,14 @@ def _offer_line(d: dict) -> str:
         price = f" {d['currency']} {d['price_original']:.2f} -> {d.get('price_promo') or 0:.2f}"
     warn = [WARN_LABEL[k] for k, v in d["warnings"].items() if v]
     warn_s = f" | peringatan: {', '.join(warn)}" if warn else ""
-    ver = "" if d["verified"] else " | BELUM TERVERIFIKASI"
+    ver = STATUS_LABEL.get(d.get("verification_status", "belum"),
+                           "BELUM TERVERIFIKASI")
     dl = f" | tenggat {d['deadline']}" if d.get("deadline") else ""
-    return f"[{d['rank']}] {d['title']}{price}{dl}{warn_s}{ver}\n{d['url']}"
+    steps = d.get("claim_steps") or []
+    step_s = "\nLangkah: " + " ".join(
+        f"{i+1}. {st}" for i, st in enumerate(steps[:3])) if steps else ""
+    return (f"[{d['rank']}] {d['title']}{price}{dl}{warn_s} | {ver}"
+            f"{step_s}\n{d.get('claim_url') or d['url']}")
 
 
 def format_scan_summary(store: Store, scan_result: dict | None = None,
@@ -72,7 +78,10 @@ def format_scan_summary(store: Store, scan_result: dict | None = None,
     active = sum(stats["active_by_category"].values())
     big = [d for d in store.offers() if d["rank"] in ("S", "A")]
     lines = [f"Promo Intel — scan {now:%d %b %H:%M} WIB",
-             f"Aktif: {active} penawaran. Peringkat: {stats['active_by_rank']}."]
+             f"Aktif: {active} penawaran. Peringkat: {stats['active_by_rank']}.",
+             f"Verifikasi tutor: {stats.get('active_by_verification', {})} "
+             "(terverifikasi = harga gratis + langkah klaim terbukti di "
+             "halaman resmi)."]
     if scan_result:
         lines.append(f"Scan: {scan_result.get('found', '?')} ditemukan, "
                      f"{scan_result.get('new', '?')} baru.")

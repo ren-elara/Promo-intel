@@ -1,25 +1,14 @@
-"""Scan orchestration: run adapters, dedup via store, verify official pages,
-archive expired. A failed source is logged with its error — never papered
-over with invented offers.
+"""Scan orchestration: run adapters, dedup via store, verify claim
+tutorials against official pages (verify.py, tiered), archive expired.
+A failed source is logged with its error — never papered over with
+invented offers.
 """
 from __future__ import annotations
 
-import urllib.request
-
 from .models import Offer
-from .sources import ADAPTERS, UA
+from .sources import ADAPTERS
 from .store import Store
-
-
-def verify_url(url: str, timeout: int = 8) -> bool:
-    """Official page reachable (2xx/3xx) = verified. Anything else is not."""
-    try:
-        req = urllib.request.Request(url, headers=UA, method="GET")
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            r.read(512)
-            return 200 <= r.status < 400
-    except Exception:
-        return False
+from .verify import verify_many, verify_offer  # noqa: F401  (re-export)
 
 
 def scan(store: Store, sources: list[str] | None = None,
@@ -42,20 +31,20 @@ def scan(store: Store, sources: list[str] | None = None,
         for offer in offers:
             if store.upsert(offer):
                 new += 1
-            if verify and not offer.verified and len(to_verify) < verify_limit:
+            if verify and offer.verification_status != "terverifikasi" \
+                    and len(to_verify) < verify_limit:
                 to_verify.append(offer)
         store.log_scan(name, len(offers), new, None)
         summary["sources"][name] = {"found": len(offers), "new": new}
         summary["found"] += len(offers)
         summary["new"] += new
 
-    verified = 0
+    # Tiered tutorial verification; rank is recomputed on upsert, so an
+    # unverified offer can never keep a rank its evidence does not earn.
+    summary["verification"] = verify_many(to_verify) if to_verify else {}
     for offer in to_verify:
-        if verify_url(offer.url):
-            offer.verified = True
-            store.upsert(offer)
-            verified += 1
-    summary["verified_now"] = verified
+        store.upsert(offer)
+    summary["verified_now"] = summary["verification"].get("terverifikasi", 0)
     summary["archived_expired"] = store.archive_expired()
     summary["stats"] = store.stats()
     return summary

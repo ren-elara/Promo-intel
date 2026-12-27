@@ -6,6 +6,7 @@
   promo-intel claim <id> [--undo] [--renew-at ISO]
   promo-intel collect <id> [--undo]
   promo-intel reminders | stats | report [--md]
+  promo-intel verify [--limit N]  (re-verify claim tutorials, tiered)
   promo-intel enrich         (AI re-rank, needs PROMO_AI_* env)
   promo-intel schedule       (print crontab lines, WIB)
   promo-intel daemon         (scan 08/12/20 WIB + report 21:30, foreground)
@@ -29,6 +30,7 @@ from .ai import ai_config, enrich
 from .models import Offer
 from .report import daily_report
 from .scanner import scan
+from .verify import verify_many
 from .server import serve
 from .store import Store
 
@@ -66,6 +68,7 @@ def main(argv=None) -> int:
     s = sub.add_parser("report"); s.add_argument("--md", action="store_true")
     s.add_argument("--notify", action="store_true")
     sub.add_parser("notify-reminders"); sub.add_parser("telegram-test")
+    s = sub.add_parser("verify"); s.add_argument("--limit", type=int, default=0)
     sub.add_parser("enrich"); sub.add_parser("schedule"); sub.add_parser("daemon")
     s = sub.add_parser("serve"); s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8765)
@@ -118,6 +121,16 @@ def main(argv=None) -> int:
                 f"Penawaran aktif: {active}. "
                 "Scan terjadwal 08.00/12.00/20.00 WIB, laporan malam 21.30 WIB. "
                 "Klaim tetap manual lewat tautan resmi.")})
+        elif args.cmd == "verify":
+            rows = store.offers()
+            if args.limit:
+                rows = rows[:args.limit]
+            offers = [Offer.from_dict(d) for d in rows]
+            counts = verify_many(offers)
+            for offer in offers:
+                store.upsert(offer)
+            out({"checked": len(offers), "by_status": counts,
+                 "stats": store.stats()})
         elif args.cmd == "enrich":
             if not ai_config():
                 out({"error": "AI belum dikonfigurasi (PROMO_AI_BASE_URL/API_KEY/MODEL)"})

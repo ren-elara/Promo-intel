@@ -36,23 +36,27 @@ class TestDedup(unittest.TestCase):
 class TestRank(unittest.TestCase):
     def test_server_permanent_is_s(self):
         rank, _ = rank_offer(offer(category="server_cloud", permanent=True,
-                                   price_original=60, price_promo=0))
+                                   price_original=60, price_promo=0,
+                                   verification_status="terverifikasi"))
         self.assertEqual(rank, "S")
 
     def test_unknown_value_free_tier_is_not_s(self):
         # A free tier with unknown money value must not flood the S shelf.
-        rank, _ = rank_offer(offer(category="server_cloud", permanent=True))
+        rank, _ = rank_offer(offer(category="server_cloud", permanent=True,
+                                   verification_status="terverifikasi"))
         self.assertEqual(rank, "B")
 
     def test_big_permanent_game_is_s(self):
         rank, _ = rank_offer(offer(price_original=120, price_promo=0,
-                                   permanent=True))
+                                   permanent=True,
+                                   verification_status="terverifikasi"))
         self.assertEqual(rank, "S")
 
     def test_card_and_autorenew_demotes(self):
         rank, reason = rank_offer(offer(
             category="ai_membership", permanent=True, price_original=50, price_promo=0,
-            warnings={"needs_card": True, "auto_renew": True}))
+            warnings={"needs_card": True, "auto_renew": True},
+            verification_status="terverifikasi"))
         self.assertEqual(rank, "A")
         self.assertIn("needs_card", reason)
 
@@ -105,7 +109,8 @@ class TestExpiryAndState(unittest.TestCase):
     def test_sections_big_and_expiring(self):
         soon = iso(utcnow() + timedelta(hours=30))
         self.store.upsert(offer(title="Besar", category="license", price_original=80, price_promo=0,
-                                permanent=True, deadline=soon))
+                                permanent=True, deadline=soon,
+                                verification_status="terverifikasi"))
         sec = self.store.sections()
         self.assertEqual(len(sec["big"]), 1)
         self.assertEqual(len(sec["expiring"]), 1)
@@ -122,7 +127,8 @@ class TestNotifyFormat(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             store = Store(Path(td) / "t.db")
             store.upsert(offer(category="server_cloud", permanent=True,
-                               price_original=60, price_promo=0))
+                               price_original=60, price_promo=0,
+                               verification_status="terverifikasi"))
             text = notify.format_scan_summary(store, {"found": 1, "new": 1})
             self.assertIn("Promo Intel", text)
             self.assertIn("[S]", text)
@@ -146,3 +152,76 @@ class TestNotifyFormat(unittest.TestCase):
             notify.CONFIG = orig
             if old:
                 os.environ["PROMO_TELEGRAM_CHAT_ID"] = old
+
+
+class TestTutorialVerification(unittest.TestCase):
+    """Page opening alone must never earn TERVERIFIKASI."""
+
+    def _verify(self, text, final="https://provider.example/free", **kw):
+        from promo_intel.verify import verify_offer
+        o = offer(title="Provider Free Tier", url="https://provider.example/free",
+                  source="test", **kw)
+        return verify_offer(o, fetcher=lambda url: (200, final, text))
+
+    def test_official_price_and_steps_verified(self):
+        o = self._verify(
+            "Provider Free Tier\nStart free today. Create your account "
+            "to activate the free plan, no credit card required.")
+        self.assertEqual(o.verification_status, "terverifikasi")
+        self.assertTrue(o.verified)
+        self.assertTrue(o.claim_steps)
+        self.assertFalse(o.warnings["needs_card"])  # negation respected
+
+    def test_page_opens_but_no_steps_is_partial(self):
+        o = self._verify("Provider Free Tier\nOur free plan is generous "
+                         "and loved by teams everywhere in the world.")
+        self.assertEqual(o.verification_status, "sebagian")
+        self.assertFalse(o.verified)
+
+    def test_aggregator_never_fully_verified(self):
+        o = self._verify(
+            "Provider Free Tier free. Sign up and claim now, create account.",
+            final="https://www.gamerpower.com/open/provider-giveaway")
+        self.assertEqual(o.verification_status, "sebagian")
+
+    def test_fetch_failure_is_belum(self):
+        from promo_intel.verify import verify_offer
+        o = offer(title="Mati", url="https://provider.example/x", source="test")
+        def boom(url):
+            raise OSError("connection refused")
+        o = verify_offer(o, fetcher=boom)
+        self.assertEqual(o.verification_status, "belum")
+        self.assertIn("gagal dicek", o.verification_evidence[0])
+
+    def test_requirements_detected_from_official_text(self):
+        o = self._verify(
+            "Provider Free Tier\nStart free trial. A credit card is required "
+            "and the plan will auto-renew unless cancelled. Create account.")
+        self.assertTrue(o.warnings["needs_card"])
+        self.assertTrue(o.warnings["auto_renew"])
+
+    def test_rank_capped_when_unverified(self):
+        big = dict(category="server_cloud", permanent=True,
+                   price_original=200, price_promo=0)
+        self.assertEqual(rank_offer(offer(**big))[0], "C")  # belum -> cap C
+        self.assertEqual(rank_offer(offer(
+            verification_status="sebagian", **big))[0], "B")
+        self.assertEqual(rank_offer(offer(
+            verification_status="terverifikasi", **big))[0], "S")
+
+    def test_epic_api_counts_as_official_proof(self):
+        from promo_intel.verify import verify_offer
+        o = offer(title="Game (Epic Games)", source="epic", price_promo=0.0,
+                  deadline="2027-01-01T00:00:00Z")
+        o = verify_offer(o, fetcher=lambda url: (_ for _ in ()).throw(
+            AssertionError("epic must not need page fetch")))
+        self.assertEqual(o.verification_status, "terverifikasi")
+        self.assertTrue(o.claim_steps)
+
+    def test_generic_homepage_nav_is_not_a_claim_step(self):
+        # "free" somewhere + nav "Sign up / Download" is not a tutorial.
+        o = self._verify(
+            "Provider Free Tier\nContact us Sign up. Download reports and "
+            "install the app. Check when a domain was registered.")
+        self.assertEqual(o.verification_status, "sebagian")
+        self.assertEqual(o.claim_steps, [])

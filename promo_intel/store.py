@@ -178,12 +178,15 @@ class Store:
         return out
 
     def stats(self) -> dict:
-        by_cat, by_rank = {}, {}
+        by_cat, by_rank, by_ver = {}, {}, {}
         for d in self.offers():
             by_cat[d["category"]] = by_cat.get(d["category"], 0) + 1
             by_rank[d["rank"]] = by_rank.get(d["rank"], 0) + 1
+            v = d.get("verification_status", "belum")
+            by_ver[v] = by_ver.get(v, 0) + 1
         total = self.db.execute("SELECT COUNT(*) c FROM offers").fetchone()["c"]
         archived = self.db.execute(
             "SELECT COUNT(*) c FROM offers WHERE status='archived'").fetchone()["c"]
         return {"active_by_category": by_cat, "active_by_rank": by_rank,
+                "active_by_verification": by_ver,
                 "total_known": total, "archived": archived}

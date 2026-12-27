@@ -5,6 +5,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from .models import CATEGORIES
+from .verify import STATUS_LABEL
 from .store import Store
 
 WIB = ZoneInfo("Asia/Jakarta")
@@ -20,9 +21,12 @@ def _line(d: dict) -> str:
     dl = f" — tenggat {d['deadline']}" if d.get("deadline") else ""
     warn = [WARN_LABEL[k] for k, v in d["warnings"].items() if v]
     warn_s = f" — peringatan: {', '.join(warn)}" if warn else ""
-    ver = "" if d["verified"] else " — BELUM TERVERIFIKASI"
-    return (f"- [{d['rank']}] {d['title']}{price}{dl}{warn_s}{ver}\n"
-            f"  {d['url']}")
+    ver = STATUS_LABEL.get(d.get("verification_status", "belum"),
+                           "BELUM TERVERIFIKASI")
+    steps = d.get("claim_steps") or []
+    step_s = f"\n  Langkah klaim: {steps[0]}" if steps else ""
+    return (f"- [{d['rank']}] {d['title']}{price}{dl}{warn_s} — {ver}\n"
+            f"  {d.get('claim_url') or d['url']}{step_s}")
 
 
 def daily_report(store: Store, now: datetime | None = None) -> str:
@@ -32,7 +36,8 @@ def daily_report(store: Store, now: datetime | None = None) -> str:
     parts = [f"# Laporan promo — {now:%Y-%m-%d %H:%M} WIB", "",
              f"Aktif: {sum(stats['active_by_category'].values())} penawaran "
              f"(arsip kedaluwarsa: {stats['archived']}). "
-             f"Peringkat: {stats['active_by_rank']}.", ""]
+             f"Peringkat: {stats['active_by_rank']}. "
+             f"Verifikasi tutor: {stats.get('active_by_verification', {})}.", ""]
     titles = {"today": "Tambahan hari ini", "big": "Penawaran besar (S/A)",
               "expiring": "Segera kedaluwarsa (<72 jam)",
               "permanent": "Gratis permanen", "claimed": "Sudah diklaim",

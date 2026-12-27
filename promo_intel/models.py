@@ -70,7 +70,16 @@ class Offer:
     requirements: str = ""
     deadline: str | None = None    # ISO-8601 UTC, None = no known deadline
     permanent: bool = False        # free forever / keep forever
-    verified: bool = False         # official page checked reachable
+    verified: bool = False         # True only when verification_status == terverifikasi
+    # Tiered claim-tutorial verification (see verify.py):
+    # terverifikasi = official page states free price + claim steps
+    # sebagian      = page opened, price/steps/official host unproven
+    # belum         = page could not be checked
+    verification_status: str = "belum"
+    verification_checked_at: str | None = None
+    verification_evidence: list = field(default_factory=list)
+    claim_steps: list = field(default_factory=list)  # steps from official page
+    claim_url: str = ""            # final URL after redirects (real claim page)
     warnings: dict = field(default_factory=lambda: {k: False for k in WARNING_KEYS})
     rank: str = "C"
     rank_reason: str = ""

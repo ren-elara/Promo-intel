@@ -7,8 +7,13 @@ Kamu agent yang dicolok ke program ini. Kontraknya sederhana dan keras.
 - JANGAN login akun, membayar, memesan, mengklaim promo, atau mengirim
   data pribadi atas nama user. Klaim selalu manual oleh user.
 - JANGAN mengarang penawaran. Hanya masukkan yang kamu temukan di sumber
-  publik nyata, dengan tautan resmi. Yang belum kamu verifikasi ke halaman
-  resmi: `"verified": false`.
+  publik nyata, dengan tautan resmi.
+- JANGAN mengklaim tutor klaim jalan hanya karena halaman kebuka.
+  Verifikasi berjenjang (`verification_status`): `terverifikasi` hanya
+  bila halaman resmi penyedia menyatakan harga gratis DAN langkah klaim;
+  `sebagian` bila halaman kebuka tapi ada yang belum terbukti; `belum`
+  bila gagal dicek. Jalankan `./bin/promo-intel verify` untuk mengecek
+  ulang; rank SEBAGIAN dibatasi B, BELUM dibatasi C.
 - JANGAN menulis secret ke file mana pun. Kredensial AI hanya lewat env
   `PROMO_AI_BASE_URL` / `PROMO_AI_API_KEY` / `PROMO_AI_MODEL`.
 - State klaim/koleksi milik user. Jangan ubah kecuali user memerintahkan.
@@ -22,6 +27,7 @@ Kamu agent yang dicolok ke program ini. Kontraknya sederhana dan keras.
 ./bin/promo-intel add < offer.json        # satu objek atau array, stdin
 ./bin/promo-intel claim <id> [--undo] [--renew-at <ISO-8601 UTC>]
 ./bin/promo-intel collect <id> [--undo]
+./bin/promo-intel verify [--limit N]      # verifikasi ulang tutor klaim (berjenjang)
 ./bin/promo-intel reminders               # tenggat & auto-renew <24 jam
 ./bin/promo-intel stats
 ./bin/promo-intel report [--md]
@@ -47,7 +53,8 @@ Kategori valid: `ai_membership`, `api_token`, `server_cloud`,
   "requirements": "syarat klaim persis dari halaman resmi",
   "deadline": "2027-01-31T23:59:00Z",
   "permanent": false,
-  "verified": true,
+  "verification_status": "sebagian",
+  "claim_steps": ["langkah persis dari halaman resmi"],
   "warnings": {"needs_card": false, "identity_verify": false,
                "auto_renew": false, "region_lock": false,
                "new_user_only": false}

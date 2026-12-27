@@ -83,3 +83,12 @@ main{display:grid;gap:10px;padding:4px 16px 20px;
 .empty{grid-column:1/-1;color:var(--text-muted);text-align:center;
   padding:40px 16px;border:1px dashed var(--border-subtle);border-radius:8px}
 footer{color:var(--text-muted);font-size:12px;padding:0 16px 28px;max-width:70ch}
+
+.ver { font-size: 11px; font-weight: 700; letter-spacing: .02em;
+  border: 1px solid var(--border, #8884); border-radius: 999px;
+  padding: 1px 7px; }
+.ver-terverifikasi { color: #1a7f37; }
+.ver-sebagian { color: #b25e09; }
+.ver-belum { color: #b42318; }
+.steps { margin: 6px 0 6px 18px; padding: 0; font-size: 13px; }
+.steps li { margin: 2px 0; }

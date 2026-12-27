@@ -13,8 +13,27 @@ Python 3.11+ **stdlib saja** — tidak ada dependency, tidak perlu install.
 Program ini **tidak pernah**: login ke akun mana pun, membayar/memesan,
 mengirim data pribadi, atau memakai jalan pintas tidak resmi. Ia hanya
 membaca halaman publik dan menyimpan hasilnya lokal. Klaim selalu manual
-oleh kamu lewat tautan resmi di kartu. Penawaran yang halaman resminya
-belum berhasil dicek ditandai **BELUM TERVERIFIKASI**.
+oleh kamu lewat tautan resmi di kartu.
+
+## Verifikasi tutor klaim (berjenjang, jujur)
+
+Halaman yang sekadar kebuka **bukan** bukti tutor klaim jalan. Tiap
+penawaran dicek ke halaman klaimnya sendiri (redirect diikuti sampai
+halaman penyedia), lalu digrade:
+
+- **TERVERIFIKASI** — host resmi penyedia (bukan agregator/artikel),
+  harga gratis/$0 dinyatakan di halaman itu, dan langkah klaim
+  dinyatakan di halaman itu. Langkah + syarat yang terdeteksi dari teks
+  resmi (kartu/identitas/auto-renew/region/pengguna baru) disimpan dan
+  ditampilkan di kartu + Telegram. Pengecualian: Epic, API resmi Epic
+  sendiri menyatakan diskon 100% + tenggat promo.
+- **SEBAGIAN** — halaman kebuka, tapi host resmi / harga gratis /
+  langkah klaim ada yang belum terbukti.
+- **BELUM TERVERIFIKASI** — halaman gagal dicek.
+
+Rank dibatasi bukti: SEBAGIAN maksimal B, BELUM maksimal C — nilai besar
+saja tidak bisa menaikkan penawaran yang tutornya belum terverifikasi.
+Verifikasi ulang kapan pun: `./bin/promo-intel verify`.
 
 ## Cepat mulai
 
@@ -65,7 +84,7 @@ Dua jalur, dua-duanya terdokumentasi di `AGENTS.md`:
 
 1. **CLI JSON** — agent lain menjalankan subcommand dan membaca JSON:
    `scan`, `list [--section|--category|--q]`, `add` (JSON via stdin),
-   `claim`, `collect`, `reminders`, `stats`, `report`. Agent bisa
+   `claim`, `collect`, `reminders`, `stats`, `report`, `verify`. Agent bisa
    menyumbang penawaran temuannya sendiri lewat `add`.
 2. **Endpoint AI OpenAI-compatible** untuk klasifikasi/peringkat ulang:
    set env (jangan hardcode secret di kode/config):
@@ -83,7 +102,7 @@ Dua jalur, dua-duanya terdokumentasi di `AGENTS.md`:
 ## Struktur
 
 ```
-promo_intel/  models · rank · store (SQLite) · scanner · sources/ · ai
+promo_intel/  models · rank · store (SQLite) · scanner · verify · sources/ · ai
               report · server (stdlib http) · cli
 web/          index.html · style.css · app.js   (tanpa framework)
 tests/        unittest logika inti: dedup, peringkat, kedaluwarsa, state

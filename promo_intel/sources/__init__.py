@@ -59,6 +59,7 @@ def epic_free_games() -> list[Offer]:
                     requirements="Klaim manual di Epic Games Store, simpan permanen di library.",
                     deadline=promo.get("endDate"),
                     permanent=True, verified=True,
+                    verification_status="terverifikasi",
                 ))
     return offers
 
