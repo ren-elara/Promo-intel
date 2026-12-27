@@ -134,6 +134,33 @@ class TestNotifyFormat(unittest.TestCase):
             self.assertIn("[S]", text)
             self.assertLessEqual(len(text), 4096)
 
+    def test_scan_summary_and_report_include_product_description(self):
+        from promo_intel import notify
+        from promo_intel.report import daily_report, short_description
+        long_desc = "Server cloud gratis " + "dengan kuota besar " * 30
+        with tempfile.TemporaryDirectory() as td:
+            store = Store(Path(td) / "t.db")
+            store.upsert(offer(category="server_cloud", permanent=True,
+                               price_original=60, price_promo=0,
+                               description=long_desc,
+                               verification_status="terverifikasi"))
+            for text in (notify.format_scan_summary(store), daily_report(store)):
+                self.assertIn("Produk: Server cloud gratis", text)
+                self.assertLessEqual(len(short_description(
+                    {"description": long_desc})), 161)
+            self.assertTrue(short_description(
+                {"description": long_desc}).endswith("…"))
+
+    def test_reminders_include_product_description(self):
+        from promo_intel import notify
+        soon = iso(utcnow() + timedelta(hours=2))
+        with tempfile.TemporaryDirectory() as td:
+            store = Store(Path(td) / "t.db")
+            store.upsert(offer(title="Game Gratis", deadline=soon,
+                               description="Game petualangan luar angkasa."))
+            text = notify.format_reminders(store)
+            self.assertIn("Produk: Game petualangan luar angkasa.", text)
+
     def test_reminders_empty_is_honest(self):
         from promo_intel import notify
         with tempfile.TemporaryDirectory() as td:

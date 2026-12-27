@@ -169,12 +169,14 @@ class Store:
             dl = parse_iso(d.get("deadline"))
             if dl and not d["claimed"] and now < dl <= now + timedelta(hours=24):
                 out.append({"type": "deadline_24h", "offer_id": d["id"],
-                            "title": d["title"], "at": d["deadline"], "url": d["url"]})
+                            "title": d["title"], "at": d["deadline"], "url": d["url"],
+                            "description": d.get("description", "")})
             renew = parse_iso(d.get("renew_at"))
             if d["claimed"] and d["warnings"].get("auto_renew") and renew \
                     and now < renew <= now + timedelta(hours=24):
                 out.append({"type": "cancel_auto_renew_24h", "offer_id": d["id"],
-                            "title": d["title"], "at": d["renew_at"], "url": d["url"]})
+                            "title": d["title"], "at": d["renew_at"], "url": d["url"],
+                            "description": d.get("description", "")})
         return out
 
     def stats(self) -> dict:

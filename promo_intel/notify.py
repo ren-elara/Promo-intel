@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from .report import WARN_LABEL, daily_report
+from .report import WARN_LABEL, daily_report, short_description
 from .verify import STATUS_LABEL
 from .store import Store
 
@@ -67,8 +67,10 @@ def _offer_line(d: dict) -> str:
     steps = d.get("claim_steps") or []
     step_s = "\nLangkah: " + " ".join(
         f"{i+1}. {st}" for i, st in enumerate(steps[:3])) if steps else ""
+    desc = short_description(d)
+    desc_s = f"\nProduk: {desc}" if desc else ""
     return (f"[{d['rank']}] {d['title']}{price}{dl}{warn_s} | {ver}"
-            f"{step_s}\n{d.get('claim_url') or d['url']}")
+            f"{desc_s}{step_s}\n{d.get('claim_url') or d['url']}")
 
 
 def format_scan_summary(store: Store, scan_result: dict | None = None,
@@ -90,7 +92,10 @@ def format_scan_summary(store: Store, scan_result: dict | None = None,
     reminders = store.reminders()
     if reminders:
         lines += ["", f"Pengingat <24 jam ({len(reminders)}):"]
-        lines += [f"- {r['title']} @ {r['at']}\n{r['url']}" for r in reminders[:10]]
+        lines += [f"- {r['title']} @ {r['at']}"
+                  + (f"\nProduk: {short_description(r, 120)}"
+                     if short_description(r, 120) else "")
+                  + f"\n{r['url']}" for r in reminders[:10]]
     lines += ["", "Klaim manual lewat tautan resmi. Program tidak login/membayar."]
     return "\n".join(lines)[:4096]
 
@@ -100,8 +105,10 @@ def format_reminders(store: Store) -> str:
     if not reminders:
         return "Promo Intel — tidak ada tenggat/auto-renew <24 jam."
     lines = [f"Promo Intel — pengingat <24 jam ({len(reminders)}):"]
-    lines += [f"- [{r['type']}] {r['title']} @ {r['at']}\n{r['url']}"
-              for r in reminders[:15]]
+    lines += [f"- [{r['type']}] {r['title']} @ {r['at']}"
+              + (f"\nProduk: {short_description(r, 120)}"
+                 if short_description(r, 120) else "")
+              + f"\n{r['url']}" for r in reminders[:15]]
     return "\n".join(lines)[:4096]
 
 

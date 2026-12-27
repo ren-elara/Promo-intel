@@ -14,6 +14,15 @@ WARN_LABEL = {"needs_card": "perlu kartu", "identity_verify": "verifikasi identi
               "new_user_only": "khusus pengguna baru"}
 
 
+def short_description(d: dict, limit: int = 160) -> str:
+    """Deskripsi produk singkat: rapikan spasi, potong di batas kata."""
+    text = " ".join(str(d.get("description") or "").split())
+    if len(text) <= limit:
+        return text
+    cut = text[:limit].rsplit(" ", 1)[0].rstrip(" ,;:")
+    return (cut or text[:limit]) + "…"
+
+
 def _line(d: dict) -> str:
     price = ""
     if d.get("price_original") is not None:
@@ -25,8 +34,10 @@ def _line(d: dict) -> str:
                            "BELUM TERVERIFIKASI")
     steps = d.get("claim_steps") or []
     step_s = f"\n  Langkah klaim: {steps[0]}" if steps else ""
-    return (f"- [{d['rank']}] {d['title']}{price}{dl}{warn_s} — {ver}\n"
-            f"  {d.get('claim_url') or d['url']}{step_s}")
+    desc = short_description(d)
+    desc_s = f"\n  Produk: {desc}" if desc else ""
+    return (f"- [{d['rank']}] {d['title']}{price}{dl}{warn_s} — {ver}"
+            f"{desc_s}\n  {d.get('claim_url') or d['url']}{step_s}")
 
 
 def daily_report(store: Store, now: datetime | None = None) -> str:
@@ -51,7 +62,10 @@ def daily_report(store: Store, now: datetime | None = None) -> str:
         parts.append(f"- {label}: {stats['active_by_category'].get(cat, 0)}")
     reminders = store.reminders()
     parts += ["", f"## Pengingat 24 jam ({len(reminders)})"]
-    parts += [f"- {r['type']}: {r['title']} @ {r['at']}" for r in reminders] or ["- (tidak ada)"]
+    parts += [f"- {r['type']}: {r['title']} @ {r['at']}"
+              + (f"\n  Produk: {short_description(r)}"
+                 if short_description(r) else "")
+              for r in reminders] or ["- (tidak ada)"]
     parts += ["", "Klaim selalu manual oleh user lewat tautan resmi. "
                   "Program ini tidak login, tidak membayar, tidak mengirim data pribadi."]
     return "\n".join(parts) + "\n"
