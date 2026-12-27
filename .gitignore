@@ -1,0 +1,7 @@
+data/*.db
+data/*.log
+data/report-*.md
+data/telegram.json
+__pycache__/
+*.pyc
+.env
