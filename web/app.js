@@ -12,6 +12,7 @@ const VER = { terverifikasi: "TERVERIFIKASI", sebagian: "SEBAGIAN",
 let sections = {}, current = "today";
 
 const $ = (s) => document.querySelector(s);
+const safeUrl = (u) => /^https?:\/\//i.test(String(u ?? "")) ? esc(u) : "#";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g,
   (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -35,7 +36,7 @@ function card(o) {
   const warns = Object.entries(o.warnings || {})
     .filter(([, v]) => v).map(([k]) => `<span class="warn">${WARN[k] || k}</span>`).join("");
   return `<article class="card">
-    <div class="row"><span class="rank rank-${o.rank}">${o.rank}</span>
+    <div class="row"><span class="rank rank-${esc(o.rank)}">${esc(o.rank)}</span>
       <span class="cat">${esc(o.category_label)}</span>
       <span class="ver ver-${esc(o.verification_status || "belum")}">${
         VER[o.verification_status] || VER.belum}</span>
@@ -52,10 +53,10 @@ function card(o) {
     ${warns ? `<div class="warns">${warns}</div>` : ""}
     <p class="req">Sumber: ${esc(o.source)} · update ${esc((o.last_seen || "").slice(0, 10))}</p>
     <div class="actions">
-      <a class="claim" href="${esc(o.claim_url || o.url)}" target="_blank" rel="noopener noreferrer">Klaim resmi</a>
-      <button type="button" data-act="collected" data-id="${o.id}"
+      <a class="claim" href="${safeUrl(o.claim_url || o.url)}" target="_blank" rel="noopener noreferrer">Klaim resmi</a>
+      <button type="button" data-act="collected" data-id="${esc(o.id)}"
         aria-pressed="${!!o.collected}">${o.collected ? "Terkoleksi" : "Koleksi"}</button>
-      <button type="button" data-act="claimed" data-id="${o.id}"
+      <button type="button" data-act="claimed" data-id="${esc(o.id)}"
         aria-pressed="${!!o.claimed}">${o.claimed ? "Sudah diklaim" : "Tandai klaim"}</button>
     </div>
   </article>`;

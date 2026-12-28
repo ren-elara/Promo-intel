@@ -31,8 +31,7 @@ def scan(store: Store, sources: list[str] | None = None,
         for offer in offers:
             if store.upsert(offer):
                 new += 1
-            if verify and offer.verification_status != "terverifikasi" \
-                    and len(to_verify) < verify_limit:
+            if verify and offer.verification_status != "terverifikasi":
                 to_verify.append(offer)
         store.log_scan(name, len(offers), new, None)
         summary["sources"][name] = {"found": len(offers), "new": new}
@@ -41,6 +40,19 @@ def scan(store: Store, sources: list[str] | None = None,
 
     # Tiered tutorial verification; rank is recomputed on upsert, so an
     # unverified offer can never keep a rank its evidence does not earn.
+    # Fair queue: never-checked first, then oldest check, round-robin across
+    # sources so early adapters cannot starve later ones every scan.
+    to_verify.sort(key=lambda o: (o.verification_checked_at is not None,
+                                  o.verification_checked_at or ""))
+    by_source: dict[str, list[Offer]] = {}
+    for o in to_verify:
+        by_source.setdefault(o.source, []).append(o)
+    picked: list[Offer] = []
+    while len(picked) < verify_limit and any(by_source.values()):
+        for queue in by_source.values():
+            if queue and len(picked) < verify_limit:
+                picked.append(queue.pop(0))
+    to_verify = picked
     summary["verification"] = verify_many(to_verify) if to_verify else {}
     for offer in to_verify:
         store.upsert(offer)

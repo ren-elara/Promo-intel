@@ -157,9 +157,14 @@ def main(argv=None) -> int:
                 now = datetime.now(WIB)
                 stamp = now.strftime("%Y-%m-%d %H:%M")
                 if now.strftime("%H:%M") in SCAN_TIMES and stamp not in done:
-                    done.add(stamp); out(scan(store))
+                    done.add(stamp)
+                    result = scan(store); out(result)
+                    out({"telegram": notify.send(
+                        notify.format_scan_summary(store, result))})
                 if now.strftime("%H:%M") == REPORT_TIME and stamp not in done:
-                    done.add(stamp); print(daily_report(store))
+                    done.add(stamp)
+                    print(daily_report(store))
+                    out({"telegram": notify.send(notify.format_nightly(store))})
                 time.sleep(30)
         elif args.cmd == "serve":
             serve(store, args.host, args.port)

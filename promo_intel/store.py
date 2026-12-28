@@ -103,7 +103,8 @@ class Store:
     def sections(self, now: datetime | None = None) -> dict[str, list[dict]]:
         """The six shelves of the site, computed from real state only."""
         now = now or utcnow()
-        today = now.astimezone(timezone.utc).date()
+        from zoneinfo import ZoneInfo
+        today = now.astimezone(ZoneInfo("Asia/Jakarta")).date()
         active = self.offers()
         claimed = [d for d in self.offers(status="active") + self.offers(status="archived")
                    if d["claimed"]]
@@ -119,7 +120,7 @@ class Store:
         return {
             "today": [d for d in active
                       if parse_iso(d["first_seen"]) and
-                      parse_iso(d["first_seen"]).date() == today],
+                      parse_iso(d["first_seen"]).astimezone(ZoneInfo("Asia/Jakarta")).date() == today],
             "big": [d for d in active if d["rank"] in ("S", "A")],
             "expiring": sorted([d for d in active if deadline_in(d, 72)],
                                key=lambda d: d["deadline"]),
@@ -136,10 +137,10 @@ class Store:
         cur = dict(row) if row else {"claimed": 0, "collected": 0,
                                      "claimed_at": None, "renew_at": None}
         if claimed is not None:
-            cur["claimed"] = int(claimed)
+            cur["claimed"] = int(claimed is True)
             cur["claimed_at"] = iso(utcnow()) if claimed else None
         if collected is not None:
-            cur["collected"] = int(collected)
+            cur["collected"] = int(collected is True)
         if renew_at is not None:
             cur["renew_at"] = renew_at
         self.db.execute(

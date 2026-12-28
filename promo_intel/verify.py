@@ -26,6 +26,7 @@ from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlparse
 
 from .models import Offer, iso, utcnow
+from .netguard import safe_urlopen
 from .sources import UA
 
 STATUSES = ("terverifikasi", "sebagian", "belum")
@@ -158,7 +159,7 @@ def grade(*, reachable: bool, official: bool, free_stated: bool,
 def fetch_page(url: str, timeout: int = 10, max_bytes: int = 600_000):
     """GET a public page. Returns (status, final_url, text) or raises."""
     req = urllib.request.Request(url, headers=UA, method="GET")
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    with safe_urlopen(req, timeout=timeout) as r:
         raw = r.read(max_bytes)
         charset = r.headers.get_content_charset() or "utf-8"
         body = raw.decode(charset, "replace")
@@ -207,7 +208,7 @@ def verify_offer(offer: Offer, *, fetcher=fetch_page) -> Offer:
     deadline_hit = _DEADLINE_RE.search(text) if reachable else None
 
     evidence.append(f"HTTP {status} di {final_url}")
-    evidence.append("host resmi penyedia" if official
+    evidence.append("host bukan agregator dikenal (bukan bukti kepemilikan)" if official
                     else "host agregator/artikel, bukan halaman penyedia")
     evidence.append("harga gratis/$0 dinyatakan di halaman" if free_stated
                     else "harga gratis TIDAK dinyatakan di halaman")
@@ -221,8 +222,9 @@ def verify_offer(offer: Offer, *, fetcher=fetch_page) -> Offer:
     if reachable and not title_matches(offer.title, text):
         evidence.append("judul penawaran tidak cocok jelas dengan isi halaman")
 
+    strong = [st for st in steps if _STRONG_STEP_RE.search(st)]
     offer.verification_status = grade(reachable=reachable, official=official,
-                                      free_stated=free_stated, steps=steps)
+                                      free_stated=free_stated, steps=strong)
     # A title that does not appear on the provider page cannot be fully
     # verified even if the page talks about something free.
     if offer.verification_status == "terverifikasi" and \

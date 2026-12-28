@@ -40,7 +40,8 @@ Verifikasi ulang kapan pun: `./bin/promo-intel verify`.
 ```sh
 cd promo-intel
 ./bin/promo-intel scan          # scan pertama, isi data nyata
-./bin/promo-intel serve         # buka http://127.0.0.1:8765
+./bin/promo-intel serve         # buka http://127.0.0.1:8765 (localhost saja;
+                                # bind publik wajib PROMO_INTEL_TOKEN + header X-Promo-Token)
 ./bin/promo-intel report --md   # laporan harian
 ./bin/promo-intel schedule      # baris crontab 08.00/12.00/20.00 WIB
 ./bin/promo-intel daemon        # alternatif cron: jalan foreground

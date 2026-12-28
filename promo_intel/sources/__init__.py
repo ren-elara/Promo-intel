@@ -9,20 +9,21 @@ import re
 import urllib.request
 
 from ..models import Offer
+from ..netguard import safe_urlopen
 
 UA = {"User-Agent": "promo-intel/1.0 (personal deal scanner)"}
 
 
 def fetch_json(url: str, timeout: int = 20):
     req = urllib.request.Request(url, headers=UA)
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.loads(r.read().decode("utf-8", "replace"))
+    with safe_urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read(2_000_000).decode("utf-8", "replace"))
 
 
 def fetch_text(url: str, timeout: int = 25) -> str:
     req = urllib.request.Request(url, headers=UA)
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read().decode("utf-8", "replace")
+    with safe_urlopen(req, timeout=timeout) as r:
+        return r.read(2_000_000).decode("utf-8", "replace")
 
 
 def money(text) -> float | None:

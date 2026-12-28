@@ -252,3 +252,46 @@ class TestTutorialVerification(unittest.TestCase):
             "install the app. Check when a domain was registered.")
         self.assertEqual(o.verification_status, "sebagian")
         self.assertEqual(o.claim_steps, [])
+
+
+class HardeningTest(unittest.TestCase):
+    def test_netguard_blocks_internal(self):
+        from promo_intel.netguard import assert_public_url
+        for url in ("http://127.0.0.1/admin", "http://localhost/x",
+                    "http://169.254.169.254/latest/meta-data",
+                    "file:///etc/passwd", "javascript:alert(1)"):
+            with self.assertRaises(ValueError, msg=url):
+                assert_public_url(url)
+
+    def test_idr_value_not_usd_scale(self):
+        o = Offer(title="X", category="game", url="https://example.com",
+                  source="t", price_original=150000, price_promo=0,
+                  currency="IDR")
+        self.assertEqual(o.value, 0.0)
+
+    def test_ai_warnings_add_only(self):
+        from promo_intel.ai import enrich
+        import promo_intel.ai as ai
+        o = Offer(title="X", category="game", url="https://example.com",
+                  source="t", warnings={"needs_card": True})
+        orig = ai.chat
+        ai.chat = lambda msgs, cfg=None, timeout=60: (
+            '[{"category":"game","rank":"S",'
+            '"warnings":{"needs_card":false,"auto_renew":true}}]')
+        try:
+            enrich([o], cfg={"base_url": "x", "api_key": "y", "model": "z"})
+        finally:
+            ai.chat = orig
+        self.assertTrue(o.warnings["needs_card"])
+        self.assertTrue(o.warnings["auto_renew"])
+
+    def test_server_refuses_public_bind_without_token(self):
+        import os
+        from promo_intel.server import serve
+        from promo_intel.store import Store
+        import tempfile
+        store = Store(tempfile.mktemp(suffix=".db"))
+        os.environ.pop("PROMO_INTEL_TOKEN", None)
+        with self.assertRaises(SystemExit):
+            serve(store, host="0.0.0.0", port=0)
+        store.close()

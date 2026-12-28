@@ -63,10 +63,10 @@ def enrich(offers: list[Offer], cfg: dict | None = None) -> list[Offer]:
     for offer, verdict in zip(offers, verdicts):
         if verdict.get("category") in CATEGORIES:
             offer.category = verdict["category"]
-        if verdict.get("rank") in ("S", "A", "B", "C"):
-            offer.rank = verdict["rank"]
-            offer.rank_reason = f"AI: {verdict.get('reason', '')}"[:200]
+        # Rank stays deterministic (apply_rank on upsert); AI may only ADD
+        # warnings, never clear them — listing text is untrusted input and
+        # a prompt-injected verdict must not strip card/auto-renew flags.
         for k, v in (verdict.get("warnings") or {}).items():
-            if k in WARNING_KEYS:
-                offer.warnings[k] = bool(v)
+            if k in WARNING_KEYS and v:
+                offer.warnings[k] = True
     return offers

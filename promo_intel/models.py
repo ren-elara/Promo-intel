@@ -105,6 +105,8 @@ class Offer:
         """Money saved, when both prices are known."""
         if self.price_original is None:
             return 0.0
+        if self.currency.upper() not in ("USD", "EUR", "GBP"):
+            return 0.0  # thresholds are USD-scale; IDR 150000 is not $150000
         return max(0.0, self.price_original - (self.price_promo or 0.0))
 
     def is_expired(self, now: datetime | None = None) -> bool:
