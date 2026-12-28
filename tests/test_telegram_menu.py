@@ -1,5 +1,8 @@
+import os
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -77,21 +80,83 @@ class MenuTest(unittest.TestCase):
 
     def test_category_callback_edits_with_list_and_back(self):
         action = tm.handle_update(self.store, self.api,
-                                  self.callback("cat:game"), CHAT)
+                                  self.callback("cat:game"), CHAT,
+                                  tm.ViewCache())
         self.assertEqual(action, "edited:cat:game")
-        self.assertEqual(self.api.calls[0][0], "answer")
-        kind, chat, mid, text, markup = self.api.calls[1]
+        # answer + edit paralel: urutan calls tidak dijamin
+        kinds = sorted(c[0] for c in self.api.calls)
+        self.assertEqual(kinds, ["answer", "edit"])
+        kind, chat, mid, text, markup = next(
+            c for c in self.api.calls if c[0] == "edit")
         self.assertEqual((kind, chat, mid), ("edit", CHAT, 7))
         self.assertIn("Game Gratis", text)
         self.assertNotIn("API Gratis", text)
         self.assertEqual(
             markup["inline_keyboard"][0][0]["callback_data"], "menu:home")
 
+    def test_answer_and_edit_run_in_parallel(self):
+        barrier = threading.Barrier(2)
+
+        class SlowApi(FakeApi):
+            def answer(self, callback_id, text=None):
+                barrier.wait(timeout=5)  # hanya lolos bila edit jalan bareng
+                return super().answer(callback_id, text)
+
+            def edit(self, chat_id, message_id, text, markup):
+                barrier.wait(timeout=5)
+                return super().edit(chat_id, message_id, text, markup)
+
+        started = time.perf_counter()
+        action = tm.handle_update(self.store, SlowApi(),
+                                  self.callback("cat:game"), CHAT,
+                                  tm.ViewCache())
+        self.assertEqual(action, "edited:cat:game")
+        self.assertLess(time.perf_counter() - started, 5)
+
+    def test_answer_edit_single_helper_call_when_available(self):
+        class CombinedApi(FakeApi):
+            def answer_edit(self, callback_id, chat_id, message_id,
+                            text, markup):
+                self.calls.append(("answer_edit", callback_id, chat_id,
+                                   message_id, text, markup))
+                return {"ok": True}
+
+        api = CombinedApi()
+        tm.handle_update(self.store, api, self.callback("cat:game"), CHAT,
+                         tm.ViewCache())
+        self.assertEqual([c[0] for c in api.calls], ["answer_edit"])
+
+    def test_view_cache_hit_and_invalidation_on_db_change(self):
+        cache = tm.ViewCache()
+        builds = []
+
+        def builder():
+            builds.append(1)
+            return ("teks", {})
+
+        self.assertEqual(cache.get(self.store, "k", builder), ("teks", {}))
+        cache.get(self.store, "k", builder)
+        self.assertEqual(len(builds), 1)  # tap kedua: hit, tanpa rebuild
+        # scan/grab proses lain mengubah DB -> signature berubah -> rebuild
+        self.store.upsert(offer(title="Baru", url="https://example.com/new"))
+        os.utime(self.store.db_path, None)
+        cache.get(self.store, "k", builder)
+        self.assertEqual(len(builds), 2)
+        cache.invalidate()
+        cache.get(self.store, "k", builder)
+        self.assertEqual(len(builds), 3)
+
     def test_home_and_stats_callbacks(self):
-        tm.handle_update(self.store, self.api, self.callback("menu:home"), CHAT)
-        self.assertIn("menu", self.api.calls[-1][3])
-        tm.handle_update(self.store, self.api, self.callback("menu:stats"), CHAT)
-        self.assertIn("statistik", self.api.calls[-1][3])
+        cache = tm.ViewCache()
+        tm.handle_update(self.store, self.api, self.callback("menu:home"),
+                         CHAT, cache)
+        edit = next(c for c in self.api.calls if c[0] == "edit")
+        self.assertIn("menu", edit[3])
+        self.api.calls.clear()
+        tm.handle_update(self.store, self.api, self.callback("menu:stats"),
+                         CHAT, cache)
+        edit = next(c for c in self.api.calls if c[0] == "edit")
+        self.assertIn("statistik", edit[3])
 
     def test_callback_from_other_chat_ignored(self):
         action = tm.handle_update(self.store, self.api,

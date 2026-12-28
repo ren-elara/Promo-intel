@@ -150,3 +150,10 @@ nohup ./bin/promo-intel telegram-menu >> data/telegram-menu.log 2>&1 &
 Hanya chat ID terkonfigurasi yang dilayani. Offset update persisten di
 `data/telegram-offset.json`. VM restart membunuh poller — nyalakan lagi
 dengan perintah nohup di atas.
+
+Latency tap: answerCallbackQuery + editMessageText jalan paralel dalam
+satu proses helper (`answer-edit`), teks+markup menu/kategori di-cache
+di memori poller (invalidasi otomatis bila file DB berubah karena
+scan/grab, dan sesudah scan dari menu), cache di-prewarm saat poller
+start, poller mencoba `nice -5` bila diizinkan. Log poller mencatat
+durasi ms per update.
