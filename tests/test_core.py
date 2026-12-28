@@ -263,6 +263,25 @@ class HardeningTest(unittest.TestCase):
             with self.assertRaises(ValueError, msg=url):
                 assert_public_url(url)
 
+    def test_netguard_fakeip_dns_via_doh(self):
+        import ipaddress
+        import socket
+        from promo_intel import netguard
+        orig_gai, orig_doh = socket.getaddrinfo, netguard._doh_addresses
+        socket.getaddrinfo = lambda *a, **k: [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("198.18.63.106", 443))]
+        try:
+            netguard._doh_addresses = lambda h: [ipaddress.ip_address("104.16.124.96")]
+            netguard.assert_public_url("https://www.cloudflare.com/plans/free/")
+            netguard._doh_addresses = lambda h: [ipaddress.ip_address("127.0.0.1")]
+            with self.assertRaises(ValueError):
+                netguard.assert_public_url("https://evil.example/x")
+            netguard._doh_addresses = lambda h: []
+            with self.assertRaises(ValueError):
+                netguard.assert_public_url("https://unknown.example/x")
+        finally:
+            socket.getaddrinfo, netguard._doh_addresses = orig_gai, orig_doh
+
     def test_idr_value_not_usd_scale(self):
         o = Offer(title="X", category="game", url="https://example.com",
                   source="t", price_original=150000, price_promo=0,
