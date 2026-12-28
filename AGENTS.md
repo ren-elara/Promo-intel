@@ -28,6 +28,8 @@ Kamu agent yang dicolok ke program ini. Kontraknya sederhana dan keras.
 ./bin/promo-intel claim <id> [--undo] [--renew-at <ISO-8601 UTC>]
 ./bin/promo-intel collect <id> [--undo]
 ./bin/promo-intel verify [--limit N]      # verifikasi ulang tutor klaim (berjenjang)
+./bin/promo-intel clean-noise [--dry-run] # arsipkan listicle/sinyal artikel (noise.py)
+./bin/promo-intel grab                    # pin link klaim resmi + fungsi produk + verifikasi tutor
 ./bin/promo-intel reminders               # tenggat & auto-renew <24 jam
 ./bin/promo-intel stats
 ./bin/promo-intel report [--md]

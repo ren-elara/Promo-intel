@@ -6,6 +6,7 @@ invented offers.
 from __future__ import annotations
 
 from .models import Offer
+from .noise import is_noise
 from .sources import ADAPTERS
 from .store import Store
 from .verify import verify_many, verify_offer  # noqa: F401  (re-export)
@@ -27,16 +28,21 @@ def scan(store: Store, sources: list[str] | None = None,
             store.log_scan(name, 0, 0, f"{type(exc).__name__}: {exc}")
             summary["sources"][name] = {"found": 0, "new": 0, "error": str(exc)}
             continue
+        # Noise gate: listicles / article signals never reach the store.
+        kept = [o for o in offers if not is_noise(o)]
+        filtered = len(offers) - len(kept)
         new = 0
-        for offer in offers:
+        for offer in kept:
             if store.upsert(offer):
                 new += 1
             if verify and offer.verification_status != "terverifikasi":
                 to_verify.append(offer)
-        store.log_scan(name, len(offers), new, None)
-        summary["sources"][name] = {"found": len(offers), "new": new}
-        summary["found"] += len(offers)
+        store.log_scan(name, len(kept), new, None)
+        summary["sources"][name] = {"found": len(kept), "new": new,
+                                    "filtered_noise": filtered}
+        summary["found"] += len(kept)
         summary["new"] += new
+        summary["filtered_noise"] = summary.get("filtered_noise", 0) + filtered
 
     # Tiered tutorial verification; rank is recomputed on upsert, so an
     # unverified offer can never keep a rank its evidence does not earn.

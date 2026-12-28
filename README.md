@@ -33,7 +33,13 @@ halaman penyedia), lalu digrade:
 
 Rank dibatasi bukti: SEBAGIAN maksimal B, BELUM maksimal C — nilai besar
 saja tidak bisa menaikkan penawaran yang tutornya belum terverifikasi.
-Verifikasi ulang kapan pun: `./bin/promo-intel verify`.
+Verifikasi ulang kapan pun: `./bin/promo-intel verify`. Noise (listicle
+"5 tools/AI/service", sinyal HN/dev.to tanpa penawaran konkret) ditolak
+filter `promo_intel/noise.py` saat scan; yang sudah masuk diarsipkan
+`./bin/promo-intel clean-noise`. `./bin/promo-intel grab` mem-pin link
+klaim resmi + deskripsi fungsi produk lalu memverifikasi tutor klaim ke
+halaman resmi — langkah tidak pernah dikarang, halaman gagal dicek
+(mis. DNS fake-IP) dicatat sebagai evidence dan rank dibatasi C.
 
 ## Cepat mulai
 

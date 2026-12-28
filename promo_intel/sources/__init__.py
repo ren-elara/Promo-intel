@@ -60,6 +60,8 @@ def epic_free_games() -> list[Offer]:
                     requirements="Klaim manual di Epic Games Store, simpan permanen di library.",
                     deadline=promo.get("endDate"),
                     permanent=True, verified=True,
+                    claim_url=f"https://store.epicgames.com/en-US/p/{slug}" if slug
+                        else "https://store.epicgames.com/en-US/free-games",
                     verification_status="terverifikasi",
                 ))
     return offers
@@ -80,6 +82,7 @@ def gamerpower() -> list[Offer]:
             requirements=(item.get("instructions") or "")[:300],
             deadline=None if end in (None, "N/A") else end.replace(" ", "T") + "Z",
             permanent=False, verified=False,
+            claim_url=item.get("open_giveaway_url") or item.get("gamerpower_url", ""),
         ))
     return [o for o in offers if o.url]
 
@@ -114,7 +117,7 @@ def free_for_dev(limit: int = 120) -> list[Offer]:
             category=category, source="free-for-dev", url=url,
             description=desc[:300],
             requirements="Free tier resmi; cek syarat & batas di halaman resmi.",
-            permanent=True, verified=False,
+            permanent=True, verified=False, claim_url=url,
             warnings={"new_user_only": True},
         ))
         if len(offers) >= limit:

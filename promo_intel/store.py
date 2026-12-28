@@ -66,6 +66,27 @@ class Store:
         self.db.commit()
         return is_new
 
+    def archive_noise(self, reasons: dict[str, str]) -> int:
+        """Archive proven-noise offers by id; never deletes, keeps state."""
+        archived = 0
+        for offer_id, reason in reasons.items():
+            row = self.db.execute(
+                "SELECT payload FROM offers WHERE id=? AND status='active'",
+                (offer_id,)).fetchone()
+            if row is None:
+                continue
+            d = json.loads(row["payload"])
+            d["status"] = "archived"
+            ev = d.get("verification_evidence") or []
+            ev.append(f"diarsipkan sebagai noise: {reason}")
+            d["verification_evidence"] = ev
+            self.db.execute(
+                "UPDATE offers SET status='archived', payload=? WHERE id=?",
+                (json.dumps(d), offer_id))
+            archived += 1
+        self.db.commit()
+        return archived
+
     def archive_expired(self, now: datetime | None = None) -> int:
         now = now or utcnow()
         cur = self.db.execute(

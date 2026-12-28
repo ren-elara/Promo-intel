@@ -7,6 +7,8 @@
   promo-intel collect <id> [--undo]
   promo-intel reminders | stats | report [--md]
   promo-intel verify [--limit N]  (re-verify claim tutorials, tiered)
+  promo-intel clean-noise [--dry-run]  (arsipkan listicle/sinyal artikel)
+  promo-intel grab                (pin link klaim + fungsi + verifikasi tutor)
   promo-intel enrich         (AI re-rank, needs PROMO_AI_* env)
   promo-intel schedule       (print crontab lines, WIB)
   promo-intel daemon         (scan 08/12/20 WIB + report 21:30, foreground)
@@ -28,7 +30,9 @@ from zoneinfo import ZoneInfo
 
 from . import notify, telegram_menu
 from .ai import ai_config, enrich
+from .grab import grab
 from .models import Offer
+from .noise import noise_reason
 from .report import daily_report
 from .scanner import scan
 from .verify import verify_many
@@ -70,6 +74,8 @@ def main(argv=None) -> int:
     s.add_argument("--notify", action="store_true")
     sub.add_parser("notify-reminders"); sub.add_parser("telegram-test")
     s = sub.add_parser("verify"); s.add_argument("--limit", type=int, default=0)
+    s = sub.add_parser("clean-noise"); s.add_argument("--dry-run", action="store_true")
+    sub.add_parser("grab")
     sub.add_parser("enrich"); sub.add_parser("schedule"); sub.add_parser("daemon")
     s = sub.add_parser("telegram-menu")
     s.add_argument("--send-menu", action="store_true")
@@ -134,6 +140,17 @@ def main(argv=None) -> int:
                 store.upsert(offer)
             out({"checked": len(offers), "by_status": counts,
                  "stats": store.stats()})
+        elif args.cmd == "clean-noise":
+            before = store.stats()
+            noise = {d["id"]: noise_reason(d["title"], d["source"])
+                     for d in store.offers()}
+            noise = {k: v for k, v in noise.items() if v}
+            archived = 0 if args.dry_run else store.archive_noise(noise)
+            out({"noise_found": len(noise), "archived": archived,
+                 "dry_run": args.dry_run, "before": before,
+                 "after": store.stats()})
+        elif args.cmd == "grab":
+            out({"grab": grab(store), "stats": store.stats()})
         elif args.cmd == "enrich":
             if not ai_config():
                 out({"error": "AI belum dikonfigurasi (PROMO_AI_BASE_URL/API_KEY/MODEL)"})
