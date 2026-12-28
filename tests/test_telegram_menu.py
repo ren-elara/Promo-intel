@@ -225,6 +225,28 @@ class MenuTest(unittest.TestCase):
                              "scan-cooldown")
             scan.assert_called_once()
 
+    def test_bot_commands_map_to_views(self):
+        self.assertEqual([c["command"] for c in tm.BOT_COMMANDS],
+                         ["start", "menu", "kategori", "sa", "baru",
+                          "habis", "pengingat", "sistem", "scan",
+                          "statistik"])
+        for cmd in ("/kategori", "/sa", "/baru", "/habis", "/pengingat",
+                    "/sistem", "/statistik"):
+            update = {"update_id": 3, "message": {
+                "chat": {"id": int(CHAT)}, "text": cmd + "@pusat_promo_bot"}}
+            self.assertEqual(self.handle(update), f"command:{cmd[1:]}")
+            self.assertEqual(self.api.calls[-1][0], "send")
+        with patch.object(tm, "run_scan",
+                          return_value={"found": 1, "new": 0}) as scan:
+            update = {"update_id": 4, "message": {
+                "chat": {"id": int(CHAT)}, "text": "/scan"}}
+            self.assertEqual(self.handle(update), "scan-done")
+            self.assertEqual(self.handle(update), "scan-cooldown")
+            scan.assert_called_once()
+        update = {"update_id": 5, "message": {
+            "chat": {"id": 999}, "text": "/kategori"}}
+        self.assertEqual(self.handle(update), "ignored-chat")
+
     def test_evergreen_menu_cap(self):
         for i in range(8):
             self.store.upsert(offer(

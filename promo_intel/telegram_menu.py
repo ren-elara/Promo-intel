@@ -53,6 +53,20 @@ SHORT_LABELS = {
 }
 CAT_KEYS = list(CATEGORIES)
 
+# Tombol menu pojok kiri Telegram (setMyCommands + menu_button commands).
+BOT_COMMANDS = [
+    {"command": "start", "description": "Menu utama Promo Intel"},
+    {"command": "menu", "description": "Menu utama"},
+    {"command": "kategori", "description": "Kategori promo"},
+    {"command": "sa", "description": "Penawaran S/A"},
+    {"command": "baru", "description": "Baru 24 jam"},
+    {"command": "habis", "description": "Segera berakhir"},
+    {"command": "pengingat", "description": "Pengingat"},
+    {"command": "sistem", "description": "Panel sistem"},
+    {"command": "scan", "description": "Scan sekarang"},
+    {"command": "statistik", "description": "Statistik"},
+]
+
 
 # ---------------------------------------------------------------- prefs
 def load_prefs(path: Path = PREFS_FILE) -> dict:
@@ -427,6 +441,15 @@ class HelperApi:
             args += ["--offset", str(offset)]
         return self._run(args, timeout=timeout + 30)
 
+    def setup_commands(self, chat_id: str) -> dict:
+        """setMyCommands + setChatMenuButton(commands) via helper.
+        Helper lama tanpa perintah ini balas error; pemanggil abaikan."""
+        commands = self._run(["set-my-commands", "--stdin"],
+                             stdin=json.dumps(BOT_COMMANDS))
+        button = self._run(["set-chat-menu-button",
+                            "--chat-id", str(chat_id)])
+        return {"commands": commands, "menu_button": button}
+
 
 def send_menu(store: Store, api, chat_id: str,
               cache: ViewCache | None = None,
@@ -469,9 +492,41 @@ def handle_update(store: Store, api, update: dict,
         text = (msg.get("text") or "").strip()
         if chat != str(allowed_chat):
             return "ignored-chat"
-        if text.split("@")[0] in ("/start", "/menu"):
+        command = text.split()[0].split("@")[0].lower() if text else ""
+        if command in ("/start", "/menu"):
             send_menu(store, api, chat, cache, prefs_path)
             return "menu-sent"
+        prefs = load_prefs(prefs_path)
+        command_views = {
+            "/kategori": ("cats", lambda: categories_view(store, prefs)),
+            "/sa": ("l:sa:0", lambda: list_view(store, "sa", 0, prefs)),
+            "/baru": ("l:new:0", lambda: list_view(store, "new", 0, prefs)),
+            "/habis": ("l:exp:0", lambda: list_view(store, "exp", 0, prefs)),
+            "/pengingat": ("rem", lambda: reminders_view(store)),
+            "/sistem": ("sys", lambda: system_view(store, prefs)),
+            "/statistik": ("stats", lambda: stats_view(store)),
+        }
+        if command in command_views:
+            key, builder = command_views[command]
+            text_out, markup = cache.get(store, key, builder)
+            api.send(chat, text_out, markup)
+            return f"command:{command[1:]}"
+        if command == "/scan":
+            last = parse_iso(prefs.get("last_menu_scan"))
+            if last and utcnow() - last < timedelta(
+                    minutes=SCAN_COOLDOWN_MIN):
+                wait = SCAN_COOLDOWN_MIN - int(
+                    (utcnow() - last).total_seconds() // 60)
+                api.send(chat, f"Scan baru saja jalan, coba lagi "
+                               f"~{wait} menit.", back_keyboard())
+                return "scan-cooldown"
+            prefs["last_menu_scan"] = utcnow().isoformat()
+            save_prefs(prefs, prefs_path)
+            result = run_scan(store)
+            cache.invalidate()
+            api.send(chat, notify.format_scan_summary(store, result),
+                     back_keyboard())
+            return "scan-done"
         return "ignored-text"
 
     cb = update.get("callback_query") or {}
@@ -610,6 +665,17 @@ def poll(store: Store, api=None, offset_path: Path = OFFSET_FILE,
         nice_note = "nice=tidak-diizinkan"
     cache = ViewCache()
     cache.prewarm(store)
+    setup = getattr(api, "setup_commands", None)
+    if setup is not None:
+        try:
+            result = setup(allowed)
+            print(json.dumps({"commands_ok": bool(
+                (result.get("commands") or {}).get("ok")),
+                "menu_button_ok": bool(
+                    (result.get("menu_button") or {}).get("ok"))}),
+                flush=True)
+        except Exception as exc:
+            print(f"setup commands gagal: {exc}", flush=True)
     if send_menu_first:
         result = send_menu(store, api, allowed, cache)
         msg_id = (result.get("result") or {}).get("message_id")
