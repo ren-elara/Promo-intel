@@ -10,6 +10,7 @@
   promo-intel enrich         (AI re-rank, needs PROMO_AI_* env)
   promo-intel schedule       (print crontab lines, WIB)
   promo-intel daemon         (scan 08/12/20 WIB + report 21:30, foreground)
+  promo-intel telegram-menu [--send-menu]  (poller menu pencet Telegram, foreground)
   promo-intel serve [--host 127.0.0.1] [--port 8765]
 
 DB path: --db, else $PROMO_INTEL_DB, else ./data/promo-intel.db
@@ -25,7 +26,7 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import notify
+from . import notify, telegram_menu
 from .ai import ai_config, enrich
 from .models import Offer
 from .report import daily_report
@@ -70,6 +71,8 @@ def main(argv=None) -> int:
     sub.add_parser("notify-reminders"); sub.add_parser("telegram-test")
     s = sub.add_parser("verify"); s.add_argument("--limit", type=int, default=0)
     sub.add_parser("enrich"); sub.add_parser("schedule"); sub.add_parser("daemon")
+    s = sub.add_parser("telegram-menu")
+    s.add_argument("--send-menu", action="store_true")
     s = sub.add_parser("serve"); s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8765)
     args = p.parse_args(argv)
@@ -166,6 +169,8 @@ def main(argv=None) -> int:
                     print(daily_report(store))
                     out({"telegram": notify.send(notify.format_nightly(store))})
                 time.sleep(30)
+        elif args.cmd == "telegram-menu":
+            return telegram_menu.poll(store, send_menu_first=args.send_menu)
         elif args.cmd == "serve":
             serve(store, args.host, args.port)
     finally:

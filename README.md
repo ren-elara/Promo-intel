@@ -129,3 +129,18 @@ Chat ID non-secret disimpan di `data/telegram.json` atau env
 `PROMO_TELEGRAM_CHAT_ID`. Jadwal Muse cron: scan 08.00/12.00/20.00 WIB
 (`scan --notify`), laporan malam 21.30 WIB (`report --notify` +
 `notify-reminders`), server dihidupkan ulang oleh job yang sama bila mati.
+
+Menu pencet: kirim `/start` atau `/menu` ke bot, muncul tombol inline
+(kategori, penawaran S/A, pengingat <24 jam, statistik, scan sekarang);
+pencet tombol mengedit pesan yang sama, ada tombol Kembali. Poller-nya
+proses terpisah dari daemon scan:
+
+```sh
+./bin/promo-intel telegram-menu              # foreground long-poll
+./bin/promo-intel telegram-menu --send-menu  # kirim menu sekali, lalu poll
+nohup ./bin/promo-intel telegram-menu >> data/telegram-menu.log 2>&1 &
+```
+
+Hanya chat ID terkonfigurasi yang dilayani. Offset update persisten di
+`data/telegram-offset.json`. VM restart membunuh poller — nyalakan lagi
+dengan perintah nohup di atas.
