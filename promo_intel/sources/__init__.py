@@ -97,11 +97,22 @@ _SECTION_CATEGORY = [
 ]
 
 
+# Evergreen reject phrases: trial-only / card-walled entries are not
+# free tiers (Gemini scanner params).
+_FFD_REJECT_RE = re.compile(
+    r"\b(free trial only|trial only|credit card required|"
+    r"card required|paid plan required|no free (tier|plan))\b", re.I)
+
+
 def free_for_dev(limit: int = 120) -> list[Offer]:
-    """Parse the public free-for-dev list: real free tiers, section = category."""
+    """Parse the public free-for-dev list: real free tiers, section = category.
+
+    Evergreen bucket: one entry per root domain, reject phrases above
+    skipped before the limit is spent."""
+    from ..models import root_domain
     text = fetch_text(
         "https://raw.githubusercontent.com/ripienaar/free-for-dev/master/README.md")
-    offers, section = [], ""
+    offers, section, seen_roots = [], "", set()
     for line in text.splitlines():
         if line.startswith("## "):
             section = line[3:].strip()
@@ -110,6 +121,12 @@ def free_for_dev(limit: int = 120) -> list[Offer]:
         if not m or not section or "table of contents" in section.lower():
             continue
         name, url, desc = m.groups()
+        if _FFD_REJECT_RE.search(desc) or _FFD_REJECT_RE.search(name):
+            continue
+        root = root_domain(url)
+        if root in seen_roots:
+            continue
+        seen_roots.add(root)
         category = next((c for pat, c in _SECTION_CATEGORY
                          if re.search(pat, section, re.I)), "api_token")
         offers.append(Offer(

@@ -1,12 +1,19 @@
 """Menu pencet (inline keyboard) Telegram buat Promo Intel.
 
-Kirim /start atau /menu ke bot -> pesan menu dengan tombol. Pencet tombol
--> pesan yang sama di-edit jadi daftar/ringkasan, ada tombol Kembali.
-Token bot tidak pernah ada di sini: semua panggilan lewat helper connector
-Muse (surrogate vault), sama seperti notify.py.
+Desain Home Hub (Gemini "Rancang Scanner Promo", Helium High):
+- Home: ringkasan S/A, baru 24j, berakhir <24j, scan berikut;
+  tombol [S/A] lebar, [Baru 24j][Segera Habis], [Kategori][Pengingat],
+  [Sistem].
+- Kategori: grid 2x4 label pendek + counter, Pause per kategori.
+- Daftar maks 5/hal + picker angka + pagination; tap angka -> detail
+  (fungsi, tutor resmi, CTA URL lebar, Ingatkan/Pause/Expired).
+- Sistem: Statistik, Scan sekarang (cooldown 15m), Silent/Mode Pantau.
 
-Poller `promo-intel telegram-menu` jalan foreground sebagai proses
-terpisah dari daemon scan. Hanya chat_id terkonfigurasi yang dilayani.
+Callback pendek (<64B), editMessageText, answerCallback paralel
+(satu proses helper), cache view per signature DB. Token bot tidak
+pernah ada di sini: semua panggilan lewat helper connector Muse
+(surrogate vault), sama seperti notify.py. Hanya chat_id
+terkonfigurasi yang dilayani. Klaim tetap manual/watch-only.
 """
 from __future__ import annotations
 
@@ -16,93 +23,283 @@ import subprocess
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import notify
-from .models import CATEGORIES
+from .models import CATEGORIES, parse_iso, utcnow
 from .report import short_description
 from .scanner import scan as run_scan
 from .store import Store
 
 ROOT = Path(__file__).resolve().parent.parent
 OFFSET_FILE = ROOT / "data" / "telegram-offset.json"
+PREFS_FILE = ROOT / "data" / "menu-prefs.json"
 RANK_ORDER = {"S": 0, "A": 1, "B": 2, "C": 3}
-MAX_LIST = 10
+PAGE_SIZE = 5
+EVERGREEN_MENU_CAP = 5
+SCAN_COOLDOWN_MIN = 15
+SCAN_HOURS_WIB = (8, 12, 20)
+
+SHORT_LABELS = {
+    "ai_membership": "AI Gratis",
+    "api_token": "API/Token",
+    "server_cloud": "Server/Cloud",
+    "domain_hosting": "Domain/Host",
+    "license": "Lisensi",
+    "platform_membership": "Platform",
+    "game": "Game",
+    "discount_code": "Diskon/Kode",
+}
+CAT_KEYS = list(CATEGORIES)
 
 
+# ---------------------------------------------------------------- prefs
+def load_prefs(path: Path = PREFS_FILE) -> dict:
+    try:
+        prefs = json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        prefs = {}
+    prefs.setdefault("paused_categories", [])
+    prefs.setdefault("silent", False)
+    prefs.setdefault("last_menu_scan", None)
+    return prefs
+
+
+def save_prefs(prefs: dict, path: Path = PREFS_FILE) -> None:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(prefs, indent=1) + "\n")
+
+
+# ---------------------------------------------------------------- helpers
 def _btn(text: str, data: str) -> dict:
+    assert len(data.encode()) <= 64, data
     return {"text": text, "callback_data": data}
 
 
-def home_keyboard(store: Store, stats: dict | None = None) -> dict:
-    stats = stats or store.stats()
-    by_cat = stats["active_by_category"]
-    rows, row = [], []
-    for key, label in CATEGORIES.items():
-        row.append(_btn(f"{label} ({by_cat.get(key, 0)})", f"cat:{key}"))
-        if len(row) == 2:
-            rows.append(row); row = []
-    if row:
-        rows.append(row)
-    rows.append([_btn("Penawaran S/A", "rank:sa"),
-                 _btn("Pengingat <24 jam", "menu:reminders")])
-    rows.append([_btn("Statistik", "menu:stats"),
-                 _btn("Scan sekarang", "menu:scan")])
-    return {"inline_keyboard": rows}
-
-
-def back_keyboard() -> dict:
-    return {"inline_keyboard": [[_btn("Kembali ke menu", "menu:home")]]}
-
-
-def home_text(store: Store, stats: dict | None = None) -> str:
-    stats = stats or store.stats()
-    active = sum(stats["active_by_category"].values())
-    return (f"Promo Intel — menu\nPenawaran aktif: {active}. "
-            f"Peringkat: {stats['active_by_rank']}.\n"
-            "Pencet kategori atau tombol di bawah. Klaim tetap manual "
-            "lewat tautan resmi.")
-
-
-def home_view(store: Store) -> tuple[str, dict]:
-    """Teks + keyboard menu dari SATU stats() (dulu dua kali scan DB)."""
-    stats = store.stats()
-    return home_text(store, stats), home_keyboard(store, stats)
+def _url_btn(text: str, url: str) -> dict:
+    return {"text": text, "url": url}
 
 
 def _sorted(offers: list[dict]) -> list[dict]:
     return sorted(offers, key=lambda d: (RANK_ORDER.get(d["rank"], 9),
+                                         -(d.get("value") or 0),
                                          d["title"].lower()))
 
 
-def _list_text(title: str, offers: list[dict]) -> str:
-    if not offers:
-        return f"{title}\n\nTidak ada penawaran aktif di sini sekarang."
-    lines = [title, ""]
-    for d in _sorted(offers)[:MAX_LIST]:
-        lines.append(f"[{d['rank']}] {d['title']}")
-        desc = short_description(d, 120)
+def _visible(offers: list[dict], prefs: dict) -> list[dict]:
+    paused = set(prefs.get("paused_categories") or [])
+    return [d for d in offers if d["category"] not in paused]
+
+
+def _is_new(d: dict, now: datetime) -> bool:
+    seen = parse_iso(d.get("first_seen"))
+    return bool(seen and now - timedelta(hours=24) <= seen <= now)
+
+
+def _expires_soon(d: dict, now: datetime) -> bool:
+    dl = parse_iso(d.get("deadline"))
+    return bool(dl and now < dl <= now + timedelta(hours=24)
+                and not d.get("permanent"))
+
+
+def next_scan_label(now: datetime | None = None) -> str:
+    now_wib = (now or utcnow()).astimezone(notify.WIB)
+    for hour in SCAN_HOURS_WIB:
+        if now_wib.hour < hour:
+            return f"{hour:02d}.00 WIB hari ini"
+    return f"{SCAN_HOURS_WIB[0]:02d}.00 WIB besok"
+
+
+def scope_offers(store: Store, scope: str, prefs: dict,
+                 now: datetime | None = None) -> tuple[str, list[dict], int]:
+    """(judul, daftar tampil, evergreen tersembunyi) untuk satu scope."""
+    now = now or utcnow()
+    offers = store.offers()
+    hidden_evergreen = 0
+    if scope == "sa":
+        title = "Penawaran S/A"
+        picked = [d for d in _visible(offers, prefs)
+                  if d["rank"] in ("S", "A")]
+    elif scope == "new":
+        title = "Baru 24 jam"
+        picked = [d for d in _visible(offers, prefs) if _is_new(d, now)]
+    elif scope == "exp":
+        title = "Segera habis (<24 jam)"
+        picked = sorted(
+            (d for d in _visible(offers, prefs) if _expires_soon(d, now)),
+            key=lambda d: d["deadline"])
+        return title, picked, 0
+    elif scope.startswith("c") and scope[1:].isdigit() \
+            and int(scope[1:]) < len(CAT_KEYS):
+        key = CAT_KEYS[int(scope[1:])]
+        title = CATEGORIES[key]
+        picked = [d for d in offers if d["category"] == key]
+        # Evergreen bucket: maks 5 free-for-dev tampil di menu kategori;
+        # sisanya tetap ada di situs/CLI (tidak dihapus dari DB).
+        evergreen = [d for d in _sorted(picked)
+                     if d.get("source") == "free-for-dev"]
+        if len(evergreen) > EVERGREEN_MENU_CAP:
+            hidden_evergreen = len(evergreen) - EVERGREEN_MENU_CAP
+            keep_ids = {d["id"] for d in evergreen[:EVERGREEN_MENU_CAP]}
+            picked = [d for d in picked
+                      if d.get("source") != "free-for-dev"
+                      or d["id"] in keep_ids]
+    else:
+        return "Tidak dikenal", [], 0
+    return title, _sorted(picked), hidden_evergreen
+
+
+# ---------------------------------------------------------------- views
+def home_view(store: Store, prefs: dict | None = None) -> tuple[str, dict]:
+    prefs = prefs if prefs is not None else load_prefs()
+    now = utcnow()
+    offers = _visible(store.offers(), prefs)
+    sa = sum(1 for d in offers if d["rank"] in ("S", "A"))
+    new = sum(1 for d in offers if _is_new(d, now))
+    exp = sum(1 for d in offers if _expires_soon(d, now))
+    paused = prefs.get("paused_categories") or []
+    lines = ["Promo Intel",
+             f"Aktif {len(offers)} · S/A {sa} · baru 24j {new} · "
+             f"berakhir <24j {exp}",
+             f"Scan berikut: {next_scan_label(now)} "
+             f"(laporan 21.30 WIB)"]
+    if paused:
+        lines.append("Kategori pause: " + ", ".join(
+            SHORT_LABELS.get(k, k) for k in paused))
+    if prefs.get("silent"):
+        lines.append("Mode Pantau (silent) aktif — notifikasi ditahan.")
+    lines.append("Klaim manual lewat tautan resmi.")
+    keyboard = {"inline_keyboard": [
+        [_btn(f"Penawaran S/A ({sa})", "l:sa:0")],
+        [_btn(f"Baru 24j ({new})", "l:new:0"),
+         _btn(f"Segera Habis ({exp})", "l:exp:0")],
+        [_btn("Kategori", "cats"), _btn("Pengingat", "rem")],
+        [_btn("Sistem", "sys")],
+    ]}
+    return "\n".join(lines), keyboard
+
+
+def categories_view(store: Store,
+                    prefs: dict | None = None) -> tuple[str, dict]:
+    prefs = prefs if prefs is not None else load_prefs()
+    stats = store.stats()["active_by_category"]
+    paused = set(prefs.get("paused_categories") or [])
+    rows, row = [], []
+    for idx, key in enumerate(CAT_KEYS):
+        mark = " ⏸" if key in paused else ""
+        row.append(_btn(f"{SHORT_LABELS[key]} ({stats.get(key, 0)}){mark}",
+                        f"l:c{idx}:0"))
+        if len(row) == 2:
+            rows.append(row); row = []
+    if row:
+        rows.append(row)
+    rows.append([_btn("Kembali", "h")])
+    text = ("Kategori\nPencet kategori buat daftarnya. "
+            "Pause diatur di dalam daftar/detail kategori.")
+    return text, {"inline_keyboard": rows}
+
+
+def list_view(store: Store, scope: str, page: int = 0,
+              prefs: dict | None = None) -> tuple[str, dict]:
+    prefs = prefs if prefs is not None else load_prefs()
+    title, offers, hidden = scope_offers(store, scope, prefs)
+    pages = max(1, (len(offers) + PAGE_SIZE - 1) // PAGE_SIZE)
+    page = min(max(page, 0), pages - 1)
+    chunk = offers[page * PAGE_SIZE:(page + 1) * PAGE_SIZE]
+    lines = [f"{title} ({len(offers)}) — hal {page + 1}/{pages}", ""]
+    if not chunk:
+        lines.append("Tidak ada penawaran aktif di sini sekarang.")
+    for i, d in enumerate(chunk, 1):
+        lines.append(f"{i}. [{d['rank']}] {d['title']}")
+        desc = short_description(d, 110)
         if desc:
-            lines.append(f"Produk: {desc}")
-        lines.append(d.get("claim_url") or d["url"])
-    if len(offers) > MAX_LIST:
-        lines.append(f"\n…dan {len(offers) - MAX_LIST} lainnya di situs/CLI.")
-    return "\n".join(lines)[:4096]
+            lines.append(f"   {desc}")
+    if hidden:
+        lines.append(f"\n+{hidden} evergreen free-for-dev lain "
+                     "di situs/CLI (menu maks 5).")
+    rows = []
+    if chunk:
+        rows.append([_btn(str(i), f"d:{d['id']}:{scope}:{page}")
+                     for i, d in enumerate(chunk, 1)])
+    nav = []
+    if page > 0:
+        nav.append(_btn("‹ Prev", f"l:{scope}:{page - 1}"))
+    if page < pages - 1:
+        nav.append(_btn("Next ›", f"l:{scope}:{page + 1}"))
+    if nav:
+        rows.append(nav)
+    if scope.startswith("c") and scope[1:].isdigit():
+        idx = int(scope[1:])
+        key = CAT_KEYS[idx]
+        paused = key in (prefs.get("paused_categories") or [])
+        rows.append([_btn("▶ Lanjutkan kategori" if paused
+                          else "⏸ Pause kategori", f"pc:{idx}:{page}"),
+                     _btn("Kategori", "cats")])
+    rows.append([_btn("Kembali", "h")])
+    return "\n".join(lines)[:4096], {"inline_keyboard": rows}
 
 
-def category_view(store: Store, key: str) -> tuple[str, dict]:
-    label = CATEGORIES.get(key, key)
-    return _list_text(label, store.offers(category=key)), back_keyboard()
+def detail_view(store: Store, offer_id: str, scope: str, page: int,
+                prefs: dict | None = None) -> tuple[str, dict] | None:
+    prefs = prefs if prefs is not None else load_prefs()
+    d = store.offer_by_id(offer_id)
+    if d is None:
+        return None
+    lines = [f"[{d['rank']}] {d['title']}",
+             f"Kategori: {CATEGORIES.get(d['category'], d['category'])}"]
+    desc = short_description(d, 300)
+    if desc:
+        lines.append(f"Fungsi: {desc}")
+    if d.get("requirements"):
+        lines.append(f"Syarat: {d['requirements']}")
+    steps = d.get("claim_steps") or []
+    if steps:
+        lines.append("Tutor klaim (halaman resmi):")
+        lines += [f"{i}. {s}" for i, s in enumerate(steps[:6], 1)]
+    else:
+        lines.append("Tutor klaim: belum terverifikasi dari halaman resmi.")
+    ver = d.get("verification_status", "belum")
+    lines.append(f"Verifikasi: {ver}")
+    if d.get("deadline"):
+        lines.append(f"Tenggat: {d['deadline']}")
+    if d.get("permanent"):
+        lines.append("Permanen/evergreen.")
+    url = d.get("claim_url") or d["url"]
+    rows = []
+    if url.startswith(("https://", "http://")):
+        rows.append([_url_btn("Buka halaman klaim resmi", url)])
+    idx = CAT_KEYS.index(d["category"])
+    paused = d["category"] in (prefs.get("paused_categories") or [])
+    rows.append([
+        _btn("🔕 Matikan ingatkan" if d.get("collected") else "🔔 Ingatkan",
+             f"rm:{d['id']}:{scope}:{page}"),
+        _btn("▶ Lanjutkan kat." if paused else "⏸ Pause kat.",
+             f"pc:{idx}:{page}:{d['id']}:{scope}"),
+    ])
+    rows.append([_btn("Expired?", f"ex:{d['id']}:{scope}:{page}"),
+                 _btn("Kembali ke daftar", f"l:{scope}:{page}")])
+    return "\n".join(lines)[:4096], {"inline_keyboard": rows}
 
 
-def sa_view(store: Store) -> tuple[str, dict]:
-    big = [d for d in store.offers() if d["rank"] in ("S", "A")]
-    return _list_text("Penawaran S/A", big), back_keyboard()
-
-
-def reminders_view(store: Store) -> tuple[str, dict]:
-    return notify.format_reminders(store), back_keyboard()
+def system_view(store: Store,
+                prefs: dict | None = None) -> tuple[str, dict]:
+    prefs = prefs if prefs is not None else load_prefs()
+    silent = bool(prefs.get("silent"))
+    text = ("Sistem\n"
+            f"Mode Pantau (silent): {'aktif' if silent else 'mati'} — "
+            "notifikasi scan/laporan ditahan, menu tetap jalan.\n"
+            f"Scan manual cooldown {SCAN_COOLDOWN_MIN} menit. "
+            "Jadwal tetap 08/12/20 WIB + laporan 21.30.")
+    keyboard = {"inline_keyboard": [
+        [_btn("Statistik", "stats")],
+        [_btn("Scan sekarang", "scan")],
+        [_btn("▶ Matikan Mode Pantau" if silent
+              else "🔇 Silent / Mode Pantau", "silent")],
+        [_btn("Kembali", "h")],
+    ]}
+    return text, keyboard
 
 
 def stats_view(store: Store) -> tuple[str, dict]:
@@ -114,17 +311,26 @@ def stats_view(store: Store) -> tuple[str, dict]:
     lines.append(f"Verifikasi: {stats.get('active_by_verification', {})}")
     lines.append(f"Total dikenal: {stats['total_known']}, "
                  f"diarsipkan: {stats['archived']}")
-    return "\n".join(lines)[:4096], back_keyboard()
+    return "\n".join(lines)[:4096], {"inline_keyboard": [
+        [_btn("Sistem", "sys"), _btn("Kembali", "h")]]}
 
 
+def reminders_view(store: Store) -> tuple[str, dict]:
+    return notify.format_reminders(store), {"inline_keyboard": [
+        [_btn("Kembali", "h")]]}
+
+
+def back_keyboard() -> dict:
+    return {"inline_keyboard": [[_btn("Kembali", "h")]]}
+
+
+# ---------------------------------------------------------------- cache
 class ViewCache:
     """Cache teks+markup per view di memori poller.
 
     Invalidasi: signature file DB (mtime+ukuran) berubah — scan/grab
     proses lain ikut terdeteksi — atau invalidate() eksplisit sesudah
-    scan dari menu. Stat file per tap jauh lebih murah daripada
-    offers()/stats() yang memuat semua payload.
-    """
+    scan/ubah prefs dari menu."""
 
     def __init__(self):
         self._views: dict[tuple[str, str], tuple[str, dict]] = {}
@@ -159,19 +365,19 @@ class ViewCache:
             self._views.clear()
             self._sig = None
 
-    def prewarm(self, store: Store) -> None:
-        """Isi cache menu+kategori di awal poller, tap pertama langsung hit."""
-        self.get(store, "menu:home", lambda: home_view(store))
-        for key in CATEGORIES:
-            self.get(store, f"cat:{key}",
-                     lambda k=key: category_view(store, k))
-        self.get(store, "rank:sa", lambda: sa_view(store))
-        self.get(store, "menu:stats", lambda: stats_view(store))
+    def prewarm(self, store: Store, prefs_path: Path = PREFS_FILE) -> None:
+        prefs = load_prefs(prefs_path)
+        self.get(store, "h", lambda: home_view(store, prefs))
+        self.get(store, "cats", lambda: categories_view(store, prefs))
+        self.get(store, "l:sa:0", lambda: list_view(store, "sa", 0, prefs))
+        self.get(store, "sys", lambda: system_view(store, prefs))
+        self.get(store, "stats", lambda: stats_view(store))
 
 
 _CACHE = ViewCache()
 
 
+# ---------------------------------------------------------------- API
 class HelperApi:
     """Panggilan Telegram lewat helper connector (token surrogate vault)."""
 
@@ -207,9 +413,8 @@ class HelperApi:
     def answer_edit(self, callback_id: str, chat_id: str, message_id: int,
                     text: str, markup: dict) -> dict:
         """answerCallbackQuery + editMessageText dalam SATU proses helper
-        (paralel di dalam helper). Hemat satu startup Python per tap —
-        di VM sibuk itu ratusan ms. Helper lama tanpa perintah ini
-        balas error; pemanggil fallback ke answer+edit paralel."""
+        (paralel di dalam helper). Helper lama tanpa perintah ini balas
+        error; pemanggil fallback ke answer+edit paralel."""
         return self._run(
             ["answer-edit", "--id", str(callback_id),
              "--chat-id", str(chat_id), "--message-id", str(message_id),
@@ -224,22 +429,21 @@ class HelperApi:
 
 
 def send_menu(store: Store, api, chat_id: str,
-              cache: ViewCache | None = None) -> dict:
+              cache: ViewCache | None = None,
+              prefs_path: Path = PREFS_FILE) -> dict:
     cache = cache or _CACHE
-    text, markup = cache.get(store, "menu:home", lambda: home_view(store))
+    prefs = load_prefs(prefs_path)
+    text, markup = cache.get(store, "h", lambda: home_view(store, prefs))
     return api.send(chat_id, text, markup)
 
 
 def _answer_and_edit(api, callback_id: str, chat: str, message_id: int,
                      text: str, markup: dict) -> None:
-    """Dua panggilan Telegram per tap, jangan serial: satu panggilan
-    helper ~2,6-2,9 detik di VM sibuk, serial = spinner ~5,5 detik."""
     answer_edit = getattr(api, "answer_edit", None)
     if answer_edit is not None:
         result = answer_edit(callback_id, chat, message_id, text, markup)
         if result.get("ok"):
             return
-        # helper lama/error: jatuh ke jalur paralel di bawah
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures = [pool.submit(api.answer, callback_id),
                    pool.submit(api.edit, chat, message_id, text, markup)]
@@ -247,9 +451,16 @@ def _answer_and_edit(api, callback_id: str, chat: str, message_id: int,
             future.result()
 
 
+# Callback lama (menu sebelum redesign) tetap dilayani.
+_LEGACY = {"menu:home": "h", "rank:sa": "l:sa:0",
+           "menu:reminders": "rem", "menu:stats": "stats",
+           "menu:scan": "scan"}
+
+
 def handle_update(store: Store, api, update: dict,
                   allowed_chat: str,
-                  cache: ViewCache | None = None) -> str:
+                  cache: ViewCache | None = None,
+                  prefs_path: Path = PREFS_FILE) -> str:
     cache = cache or _CACHE
     """Satu update Telegram -> aksi. Return label aksi (buat log/tes)."""
     msg = update.get("message") or {}
@@ -259,42 +470,117 @@ def handle_update(store: Store, api, update: dict,
         if chat != str(allowed_chat):
             return "ignored-chat"
         if text.split("@")[0] in ("/start", "/menu"):
-            send_menu(store, api, chat, cache)
+            send_menu(store, api, chat, cache, prefs_path)
             return "menu-sent"
         return "ignored-text"
 
     cb = update.get("callback_query") or {}
-    if cb:
-        cb_msg = cb.get("message") or {}
-        chat = str((cb_msg.get("chat") or {}).get("id", ""))
-        if chat != str(allowed_chat):
-            return "ignored-chat"
-        data = cb.get("data") or ""
-        message_id = cb_msg.get("message_id")
-        if data == "menu:scan":
-            api.answer(cb["id"], "Scan jalan, tunggu sebentar…")
-            result = run_scan(store)
-            cache.invalidate()  # data berubah: view lama jangan dipakai
-            text = notify.format_scan_summary(store, result)
-            api.edit(chat, message_id, text, back_keyboard())
-            return "scan-done"
-        builders = {
-            "menu:home": lambda: home_view(store),
-            "rank:sa": lambda: sa_view(store),
-            "menu:reminders": lambda: reminders_view(store),
-            "menu:stats": lambda: stats_view(store),
-        }
-        if data in builders:
-            text, markup = cache.get(store, data, builders[data])
-        elif data.startswith("cat:") and data[4:] in CATEGORIES:
-            text, markup = cache.get(
-                store, data, lambda: category_view(store, data[4:]))
-        else:
-            api.answer(cb["id"])
-            return "ignored-callback"
+    if not cb:
+        return "ignored"
+    cb_msg = cb.get("message") or {}
+    chat = str((cb_msg.get("chat") or {}).get("id", ""))
+    if chat != str(allowed_chat):
+        return "ignored-chat"
+    data = cb.get("data") or ""
+    message_id = cb_msg.get("message_id")
+    if data in _LEGACY:
+        data = _LEGACY[data]
+    elif data.startswith("cat:") and data[4:] in CATEGORIES:
+        data = f"l:c{CAT_KEYS.index(data[4:])}:0"
+    prefs = load_prefs(prefs_path)
+
+    def show(view, label):
+        text, markup = view
         _answer_and_edit(api, cb["id"], chat, message_id, text, markup)
-        return f"edited:{data}"
-    return "ignored"
+        return label
+
+    if data == "scan":
+        last = parse_iso(prefs.get("last_menu_scan"))
+        if last and utcnow() - last < timedelta(minutes=SCAN_COOLDOWN_MIN):
+            wait = SCAN_COOLDOWN_MIN - int(
+                (utcnow() - last).total_seconds() // 60)
+            api.answer(cb["id"],
+                       f"Scan baru saja jalan, coba lagi ~{wait} menit.")
+            return "scan-cooldown"
+        api.answer(cb["id"], "Scan jalan, tunggu sebentar…")
+        prefs["last_menu_scan"] = utcnow().isoformat()
+        save_prefs(prefs, prefs_path)
+        result = run_scan(store)
+        cache.invalidate()
+        text = notify.format_scan_summary(store, result)
+        api.edit(chat, message_id, text, back_keyboard())
+        return "scan-done"
+
+    if data == "silent":
+        prefs["silent"] = not prefs.get("silent")
+        save_prefs(prefs, prefs_path)
+        cache.invalidate()
+        return show(system_view(store, prefs),
+                    f"silent:{'on' if prefs['silent'] else 'off'}")
+
+    if data.startswith("pc:"):
+        parts = data.split(":")
+        idx = int(parts[1]); page = int(parts[2])
+        key = CAT_KEYS[idx]
+        paused = list(prefs.get("paused_categories") or [])
+        if key in paused:
+            paused.remove(key)
+        else:
+            paused.append(key)
+        prefs["paused_categories"] = paused
+        save_prefs(prefs, prefs_path)
+        cache.invalidate()
+        if len(parts) >= 5:  # dari detail: kembali ke detail
+            view = detail_view(store, parts[3], parts[4], page, prefs)
+            if view:
+                return show(view, f"pause:{key}")
+        return show(list_view(store, f"c{idx}", page, prefs),
+                    f"pause:{key}")
+
+    if data.startswith(("rm:", "ex:")):
+        kind, offer_id, scope, page = data.split(":")[:4]
+        page = int(page)
+        if kind == "rm":
+            current = store.offer_by_id(offer_id)
+            if current is not None:
+                store.set_state(offer_id,
+                                collected=not current.get("collected"))
+            cache.invalidate()
+            view = detail_view(store, offer_id, scope, page, prefs)
+            if view:
+                return show(view, f"remind:{offer_id}")
+        else:
+            store.archive_offer(offer_id, "ditandai expired dari menu bot")
+            cache.invalidate()
+            return show(list_view(store, scope, page, prefs),
+                        f"expired:{offer_id}")
+        api.answer(cb["id"], "Penawaran sudah tidak aktif.")
+        return "gone"
+
+    builders = {
+        "h": lambda: home_view(store, prefs),
+        "cats": lambda: categories_view(store, prefs),
+        "sys": lambda: system_view(store, prefs),
+        "stats": lambda: stats_view(store),
+        "rem": lambda: reminders_view(store),
+    }
+    if data in builders:
+        view = cache.get(store, data, builders[data])
+        return show(view, f"edited:{data}")
+    if data.startswith("l:"):
+        _, scope, page = data.split(":")[:3]
+        view = cache.get(store, data,
+                         lambda: list_view(store, scope, int(page), prefs))
+        return show(view, f"edited:{data}")
+    if data.startswith("d:"):
+        _, offer_id, scope, page = data.split(":")[:4]
+        view = detail_view(store, offer_id, scope, int(page), prefs)
+        if view is None:
+            api.answer(cb["id"], "Penawaran sudah tidak aktif.")
+            return "gone"
+        return show(view, f"detail:{offer_id}")
+    api.answer(cb["id"])
+    return "ignored-callback"
 
 
 def _load_offset(path: Path) -> int | None:
@@ -318,7 +604,7 @@ def poll(store: Store, api=None, offset_path: Path = OFFSET_FILE,
                           "dikonfigurasi di data/telegram.json"}))
         return 2
     try:
-        os.nice(-5)  # prioritas di atas lane batch; tanpa izin = jalan biasa
+        os.nice(-5)
         nice_note = "nice=-5"
     except (PermissionError, OSError):
         nice_note = "nice=tidak-diizinkan"
@@ -335,7 +621,7 @@ def poll(store: Store, api=None, offset_path: Path = OFFSET_FILE,
     while True:
         try:
             result = api.get_updates(offset)
-        except Exception as exc:  # jaringan/helper sesaat: coba lagi
+        except Exception as exc:
             print(f"getUpdates gagal: {exc}", flush=True)
             time.sleep(5)
             continue

@@ -7,3 +7,4 @@ __pycache__/
 data/telegram.json
 data/telegram-offset.json
 data/telegram-menu.log
+data/menu-prefs.json

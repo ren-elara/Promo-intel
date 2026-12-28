@@ -49,11 +49,23 @@ def rank_offer(offer: Offer) -> tuple[str, str]:
         rank = _demote(rank)
         reasons.append("turun peringkat: " + ", ".join(risky))
 
-    cap = {"terverifikasi": None, "sebagian": "B", "belum": "C"}.get(
+    # Evidence gate (Gemini params): verified may reach S, partial caps
+    # at B, signal-only (belum) caps at C. Evergreen free-for-dev tiers
+    # cap at B (always-available, not a time-boxed deal); paused /
+    # watch-only offers cap at C.
+    caps = []
+    ver_cap = {"terverifikasi": None, "sebagian": "B", "belum": "C"}.get(
         getattr(offer, "verification_status", "belum"), "C")
-    if cap and RANKS.index(rank) < RANKS.index(cap):
-        rank = cap
-        reasons.append(f"cap {cap}: tutor klaim {offer.verification_status}")
+    if ver_cap:
+        caps.append((ver_cap, f"tutor klaim {offer.verification_status}"))
+    if getattr(offer, "source", "") == "free-for-dev":
+        caps.append(("B", "evergreen free-for-dev"))
+    if getattr(offer, "paused", False):
+        caps.append(("C", "paused/watch-only"))
+    for cap, why in caps:
+        if RANKS.index(rank) < RANKS.index(cap):
+            rank = cap
+            reasons.append(f"cap {cap}: {why}")
 
     return rank, "; ".join(reasons)
 

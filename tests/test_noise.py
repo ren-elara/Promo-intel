@@ -4,7 +4,9 @@ from pathlib import Path
 
 from promo_intel.grab import grab
 from promo_intel.models import Offer
+from promo_intel.models import canonical_url, root_domain
 from promo_intel.noise import noise_reason
+from promo_intel.rank import rank_offer
 from promo_intel.scanner import scan
 from promo_intel.store import Store
 
@@ -50,6 +52,52 @@ class NoiseFilterTest(unittest.TestCase):
                                        "gamerpower"))
         self.assertIsNone(noise_reason("Workers — free tier (Major Cloud)",
                                        "free-for-dev"))
+
+
+class GeminiParamsTest(unittest.TestCase):
+    def test_blocked_keywords_any_source(self):
+        for title in ("Photoshop crack free download",
+                      "Keygen for premium software",
+                      "Nulled theme pack",
+                      "Free shared account Netflix"):
+            self.assertIsNotNone(noise_reason(title, "gamerpower"), title)
+            self.assertIsNotNone(noise_reason(title, "official-seeds"), title)
+
+    def test_blog_url_and_outbound_vendor_suspect(self):
+        self.assertIsNotNone(noise_reason(
+            "Free tier for my API", "devto",
+            url="https://dev.to/x/free-tier-api"))
+        desc = " ".join(f"https://vendor{i}.com/free" for i in range(6))
+        self.assertIsNotNone(noise_reason(
+            "Free credits roundup", "hackernews",
+            url="https://example.com/x", description=desc))
+
+    def test_whitelist_giveaway_beats_article_shape(self):
+        self.assertIsNone(noise_reason(
+            "Free eBook giveaway: how to claim", "devto",
+            url="https://dev.to/x/ebook-giveaway"))
+
+    def test_canonical_url_strips_tracking(self):
+        self.assertEqual(
+            canonical_url("https://www.Example.com/free/?utm_source=x"
+                          "&fbclid=y&plan=free#top"),
+            "example.com/free?plan=free")
+        self.assertEqual(root_domain("https://app.vendor.co.uk/x"),
+                         "co.uk")  # known two-label simplification
+
+    def test_rank_caps_evergreen_and_paused(self):
+        evergreen = Offer(title="Cloud free tier", category="server_cloud",
+                          url="https://example.com/free",
+                          source="free-for-dev", permanent=True,
+                          price_original=100.0, price_promo=0.0,
+                          verification_status="terverifikasi")
+        self.assertEqual(rank_offer(evergreen)[0], "B")
+        paused = Offer(title="AI gratis", category="ai_membership",
+                       url="https://example.com/ai", source="official-seeds",
+                       permanent=True, price_original=100.0,
+                       price_promo=0.0, verification_status="terverifikasi",
+                       paused=True)
+        self.assertEqual(rank_offer(paused)[0], "C")
 
 
 class CleanAndGrabTest(unittest.TestCase):

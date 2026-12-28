@@ -55,16 +55,44 @@ _ARTICLE_RE = re.compile(
 
 SIGNAL_SOURCES = {"hackernews", "devto"}
 
+# Piracy / account-sharing: never a legit offer, any source (Gemini params).
+_BLOCKED_RE = re.compile(
+    r"\b(crack(?:ed|s)?|keygen|nulled|shared accounts?|account sharing|"
+    r"premium accounts? free|free premium accounts?)\b", re.I)
 
-def noise_reason(title: str, source: str) -> str | None:
+# Whitelist override: a concrete claimable event beats article shape.
+_WHITELIST_RE = re.compile(
+    r"(\bgiveaway\b|100%\s*off|free license|lisensi gratis|"
+    r"klaim gratis|free to keep)", re.I)
+
+# Blog/news URL shapes from signal sources are articles, not claim pages.
+_BLOG_URL_RE = re.compile(
+    r"/(blog|news|articles?|posts?|stories|magazine)/|"
+    r"\b(medium\.com|substack\.com|dev\.to)\b", re.I)
+
+_URL_RE = re.compile(r"https?://([^/\s)\]]+)", re.I)
+
+
+def noise_reason(title: str, source: str, url: str = "",
+                 description: str = "") -> str | None:
     """Why this result is noise, or None when it may be a real offer."""
+    title = (title or "").strip()
+    if _BLOCKED_RE.search(title) or _BLOCKED_RE.search(description or ""):
+        return "kata terlarang (crack/keygen/nulled/shared account)"
     if source == "official-seeds":
         return None
-    title = (title or "").strip()
     if _LISTICLE_RE.search(title):
         return "judul listicle (daftar tools/AI/service), bukan satu penawaran"
+    # >4 distinct outbound vendor domains in the text = roundup suspect.
+    vendors = {h.lower().removeprefix("www.")
+               for h in _URL_RE.findall(description or "")}
+    if len(vendors) > 4:
+        return f"listicle suspect: {len(vendors)} domain vendor outbound"
     if source in SIGNAL_SOURCES:
-        if _ARTICLE_RE.search(title):
+        if url and _BLOG_URL_RE.search(url) \
+                and not _WHITELIST_RE.search(title):
+            return "URL blog/artikel, bukan halaman klaim resmi"
+        if _ARTICLE_RE.search(title) and not _WHITELIST_RE.search(title):
             return "postingan artikel/berita, bukan penawaran konkret"
         if not _CONCRETE_RE.search(title):
             return ("sinyal HN/dev.to tanpa penawaran konkret "
@@ -73,4 +101,7 @@ def noise_reason(title: str, source: str) -> str | None:
 
 
 def is_noise(offer) -> str | None:
-    return noise_reason(getattr(offer, "title", ""), getattr(offer, "source", ""))
+    return noise_reason(getattr(offer, "title", ""),
+                        getattr(offer, "source", ""),
+                        getattr(offer, "url", ""),
+                        getattr(offer, "description", ""))

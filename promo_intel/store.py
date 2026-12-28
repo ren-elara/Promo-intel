@@ -87,6 +87,31 @@ class Store:
         self.db.commit()
         return archived
 
+    def offer_by_id(self, offer_id: str) -> dict | None:
+        for d in self.offers():
+            if d["id"] == offer_id:
+                return d
+        return None
+
+    def archive_offer(self, offer_id: str, reason: str) -> bool:
+        """Archive one offer (e.g. user tapped Expired? in the menu)."""
+        return self.archive_noise({offer_id: reason}) == 1
+
+    def archive_stale(self, sources: tuple[str, ...], days: int,
+                      now: datetime | None = None) -> int:
+        """TTL for signal sources: not re-seen in `days` -> archived.
+        Evergreen/seed sources are never passed here."""
+        now = now or utcnow()
+        cutoff = iso(now - timedelta(days=days))
+        marks = ",".join("?" * len(sources))
+        cur = self.db.execute(
+            f"""UPDATE offers SET status='archived'
+                WHERE status='active' AND permanent=0
+                  AND source IN ({marks}) AND last_seen < ?""",
+            (*sources, cutoff))
+        self.db.commit()
+        return cur.rowcount
+
     def archive_expired(self, now: datetime | None = None) -> int:
         now = now or utcnow()
         cur = self.db.execute(

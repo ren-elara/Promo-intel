@@ -50,8 +50,47 @@ def normalize_title(title: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", title.lower()).strip()
 
 
+_TRACKING_PARAMS = {
+    "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
+    "fbclid", "gclid", "msclkid", "ref", "referrer", "source", "mc_cid",
+    "mc_eid", "igshid", "_ga",
+}
+
+
+def canonical_url(url: str) -> str:
+    """Canonical form for dedup: lowercase host (no www), tracking
+    params stripped, fragment dropped, trailing slash trimmed.
+    Meaningful query params are kept (sorted) so distinct offer pages
+    on one host do not collapse into each other."""
+    from urllib.parse import parse_qsl, urlencode, urlsplit
+    try:
+        parts = urlsplit((url or "").strip())
+    except ValueError:
+        return (url or "").strip().lower()
+    host = (parts.hostname or "").lower().removeprefix("www.")
+    if parts.port:
+        host = f"{host}:{parts.port}"
+    path = re.sub(r"/+$", "", parts.path or "")
+    query = urlencode(sorted(
+        (k, v) for k, v in parse_qsl(parts.query)
+        if k.lower() not in _TRACKING_PARAMS))
+    return host + path + (f"?{query}" if query else "")
+
+
+def root_domain(url: str) -> str:
+    """Registrable-ish root domain (last two labels) for evergreen dedup."""
+    host = canonical_url(url).split("/")[0].split(":")[0]
+    labels = [p for p in host.split(".") if p]
+    return ".".join(labels[-2:]) if len(labels) >= 2 else host
+
+
 def dedup_key(title: str, url: str) -> str:
-    """Stable identity for dedup: normalized title + registrable-ish host/path."""
+    """Stable identity for dedup: normalized title + host/path.
+
+    Query is stripped entirely (tracking included) — this exact form
+    is load-bearing: changing it would re-id every stored offer and
+    duplicate the DB on the next scan. canonical_url() above is the
+    finer-grained form for within-batch dedup of new candidates."""
     host = re.sub(r"^https?://(www\.)?", "", url.lower()).split("?")[0].rstrip("/")
     raw = f"{normalize_title(title)}|{host}"
     return hashlib.sha256(raw.encode()).hexdigest()[:24]
@@ -86,6 +125,7 @@ class Offer:
     first_seen: str | None = None
     last_seen: str | None = None
     status: str = "active"         # active | archived (expired)
+    paused: bool = False           # watch_only/paused: rank capped at C
 
     def __post_init__(self):
         if self.category not in CATEGORIES:

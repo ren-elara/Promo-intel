@@ -40,7 +40,18 @@ def save_chat_id(value: str) -> None:
     CONFIG.write_text(json.dumps({"chat_id": str(value)}, indent=1) + "\n")
 
 
+def silent_mode() -> bool:
+    """Mode Pantau dari menu bot (data/menu-prefs.json): tahan notifikasi."""
+    try:
+        return bool(json.loads(
+            (ROOT / "data" / "menu-prefs.json").read_text()).get("silent"))
+    except (OSError, ValueError):
+        return False
+
+
 def send(text: str, target: str | None = None) -> dict:
+    if silent_mode():
+        return {"ok": False, "skipped": "silent-mode-pantau"}
     target = target or chat_id()
     if not target:
         return {"ok": False, "error": "chat_id belum dikonfigurasi "

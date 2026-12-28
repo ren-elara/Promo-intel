@@ -5,7 +5,7 @@ invented offers.
 """
 from __future__ import annotations
 
-from .models import Offer
+from .models import Offer, canonical_url, root_domain
 from .noise import is_noise
 from .sources import ADAPTERS
 from .store import Store
@@ -31,6 +31,23 @@ def scan(store: Store, sources: list[str] | None = None,
         # Noise gate: listicles / article signals never reach the store.
         kept = [o for o in offers if not is_noise(o)]
         filtered = len(offers) - len(kept)
+        # Within-batch dedup on canonical URL (tracking stripped);
+        # evergreen free-for-dev additionally dedups per root domain so
+        # one vendor's many sub-pages cannot flood the bucket.
+        seen_urls, seen_roots, deduped = set(), set(), []
+        for o in kept:
+            canon = canonical_url(o.claim_url or o.url)
+            if canon in seen_urls:
+                continue
+            if o.source == "free-for-dev":
+                root = root_domain(o.url)
+                if root in seen_roots:
+                    continue
+                seen_roots.add(root)
+            seen_urls.add(canon)
+            deduped.append(o)
+        summary["deduped"] = summary.get("deduped", 0) + len(kept) - len(deduped)
+        kept = deduped
         new = 0
         for offer in kept:
             if store.upsert(offer):
@@ -64,5 +81,9 @@ def scan(store: Store, sources: list[str] | None = None,
         store.upsert(offer)
     summary["verified_now"] = summary["verification"].get("terverifikasi", 0)
     summary["archived_expired"] = store.archive_expired()
+    # TTL: signal-source offers not re-seen for 14 days are stale news,
+    # not deals. Evergreen/seeds/structured sources keep their own rules.
+    summary["archived_stale"] = store.archive_stale(
+        ("hackernews", "devto"), days=14)
     summary["stats"] = store.stats()
     return summary

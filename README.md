@@ -136,10 +136,15 @@ Chat ID non-secret disimpan di `data/telegram.json` atau env
 (`scan --notify`), laporan malam 21.30 WIB (`report --notify` +
 `notify-reminders`), server dihidupkan ulang oleh job yang sama bila mati.
 
-Menu pencet: kirim `/start` atau `/menu` ke bot, muncul tombol inline
-(kategori, penawaran S/A, pengingat <24 jam, statistik, scan sekarang);
-pencet tombol mengedit pesan yang sama, ada tombol Kembali. Poller-nya
-proses terpisah dari daemon scan:
+Menu pencet (Home Hub): kirim `/start` atau `/menu` ke bot. Home
+menampilkan ringkasan S/A, baru 24j, berakhir <24j, scan berikut, dengan
+tombol [S/A], [Baru 24j][Segera Habis], [Kategori][Pengingat], [Sistem].
+Kategori grid 2x4 + Pause per kategori; daftar maks 5/hal + picker angka
++ pagination; detail promo berisi fungsi, tutor resmi, CTA halaman klaim,
+Ingatkan/Pause/Expired. Panel Sistem: Statistik, Scan sekarang
+(cooldown 15 menit), Silent/Mode Pantau (notifikasi ditahan, menu tetap
+jalan). Preferensi menu di `data/menu-prefs.json`. Pencet tombol mengedit
+pesan yang sama. Poller-nya proses terpisah dari daemon scan:
 
 ```sh
 ./bin/promo-intel telegram-menu              # foreground long-poll
